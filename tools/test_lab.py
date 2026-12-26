@@ -47,6 +47,20 @@ class BrowserChecks(unittest.TestCase):
         v.verify(self.archive,self.write(),self.dest)
         self.assertEqual(set(p.name for p in self.dest.iterdir()),set(v.CONTENTS))
 
+    def test_embedded_js(self):
+        (self.site/'lib/liblagom-js.so.1').unlink()
+        web = self.site/'lib/liblagom-web.so.1'
+        web.write_bytes(web.read_bytes()+b'js_vm_construct_at\0js_vm_destroy_at\0Libraries/LibJS/Runtime')
+        v.verify(self.archive,self.write(),self.dest)
+
+    def test_missing_js(self):
+        (self.site/'lib/liblagom-js.so.1').unlink()
+        # The signature must be inside LibWeb, not just anywhere in the ZIP.
+        (self.site/'extra').write_bytes(b'js_vm_construct_at\0js_vm_destroy_at\0Libraries/LibJS/Runtime')
+        with self.assertRaisesRegex(ValueError, 'Missing LibJS'):
+            v.verify(self.archive,self.write(),self.dest)
+        self.assertFalse(self.dest.exists())
+
     def test_rejects_other_artifact(self):
         self.write()
         with self.assertRaisesRegex(ValueError,'artifact digest'):

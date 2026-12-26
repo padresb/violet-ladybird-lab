@@ -37,6 +37,7 @@ def inspect(blob):
         require(hashlib.sha256(blob[offset:offset+chunk]).digest()==blob[table+32*k:table+32*(k+1)], 'Chunk checksum mismatch')
     names = set()
     libraries = set()
+    embedded_js = False
     pos = index
     for _ in range(count):
         n, _, _, offset, size = struct.unpack_from('<HHIII',blob,pos)
@@ -50,11 +51,17 @@ def inspect(blob):
                     'Expected an ARM64 ELF for '+name)
             if name.startswith('lib/'):
                 libraries.add(name)
+                if name.lower().startswith('lib/liblagom-web.'):
+                    # This revision links LibJSObjects into LibWeb itself.
+                    embedded_js = all(blob.find(s, offset, offset+size) >= 0 for s in
+                                      (b'js_vm_construct_at\0', b'js_vm_destroy_at\0', b'LibJS/'))
     require(pos==table, 'Invalid index length')
     for name in ['bin/ladybird','libexec/ladybird-render','libexec/ladybird-net','libexec/ladybird-gpu','lib/libviolet_webview.so']:
         require(name in names, 'Missing '+name)
-    for stem in ('lib/liblagom-web.', 'lib/liblagom-js.', 'lib/liblagom-webview.'):
+    for stem in ('lib/liblagom-web.', 'lib/liblagom-webview.'):
         require(any(n.lower().startswith(stem) for n in libraries), 'Missing '+stem)
+    require(embedded_js or any(n.lower().startswith('lib/liblagom-js.') for n in libraries),
+            'Missing LibJS library or embedded VM indicators')
     print(f'{count} files, {len(libraries)} ARM64 libraries, {tl//32} verified chunks')
 
 

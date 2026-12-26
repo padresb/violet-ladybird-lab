@@ -14,6 +14,10 @@ Save the ZIP named `ladybird-web-arm64`. Use the SHA-256 of the complete ZIP sho
 python3 -B tools/verify_browser.py ~/Downloads/ladybird-web-arm64.zip "$ZIP_SHA256" build/browser
 ```
 
+[Run 3](https://github.com/padresb/violet-ladybird-lab/actions/runs/51895711461) completed in 54 minutes. Its 97,823,283-byte ZIP had SHA-256 `a6bc6198fd87eb64b49c6e9ce5329b1287e15fabb3b96d6c60e5e8bc0ef6629f`. The verified browser bundle had SHA-256 `27be4184e46bcd5b1ab5fadefe6088ea7d230889990618ce0550ce4518426492`, 264 entries, 83 ARM64 shared libraries and 4,013 verified chunks. This build links LibJS into LibWeb. Use each new run's own ZIP digest.
+
+Keep the verified `build/browser` directory for repeat launches. The simulator, demo, and Rust interface can all change independently of the engine. Use the [local relink workflow](retarget/README.md) for interface changes. A fresh Linux build recompiles all 67 dependencies and runs 2,843 engine build steps. The workflow preloads the musl sources and can retain a recovery artifact if packaging fails after staging.
+
 ## Build the disposable guest on macOS
 
 The scripts expect the matching Violet Agent Preview image and toolchain in Applications and the [VioletOS checkout](https://github.com/Immortal-Protocols/VioletOS/tree/0b23070dde723306ecc7a61859d184f710fab2d7) in `~/Developer/VioletOS`. The kernel and the installed app remain untouched. The image digest is checked before copying. Use Python 3.9 or later, Git, and Xcode Command Line Tools. See [loader notes](loader/README.md) for the optional shared-library and helper-process check.
