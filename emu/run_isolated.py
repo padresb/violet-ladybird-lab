@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import struct
 import subprocess
 import sys
@@ -32,6 +33,33 @@ CONTROL, GUEST, EVENTS, LOG, REPLY, COMMAND = (
 VSHM = 0x4d485356
 BULK, BULK_SIZE = 0x9150000, 256 * 1024
 WIDTH, HEIGHT = 720, 1600
+
+
+class Shutdown:
+    """Defer cancellation to safe points outside Popen and cleanup."""
+    def __init__(self, interactive):
+        self.parent = os.getppid() if interactive else None
+        self.signum = None
+
+    def request(self, signum, frame):
+        if self.signum is None:
+            self.signum = signum
+
+    def __enter__(self):
+        self.previous = {sig: signal.signal(sig, self.request)
+                         for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
+        return self
+
+    def __exit__(self, *args):
+        for sig, handler in self.previous.items():
+            signal.signal(sig, handler)
+
+    def check(self):
+        # The capacity launcher may itself have been closed by Terminal.
+        if self.parent is not None and os.getppid() != self.parent:
+            self.request(signal.SIGHUP, None)
+        if self.signum:
+            raise InterruptedError("Simulator cancelled")
 
 
 def digest(path):
@@ -60,9 +88,10 @@ def dump_frame(memory, path):
 
 class Monitor:
     """Violet's QEMU-only shared command ring (runtime/open/shm_ring.rs)."""
-    def __init__(self, memory, process, log, session):
+    def __init__(self, memory, process, log, session, shutdown=None):
         self.mem, self.proc, self.log = memory, process, log
         self.session, self.last_log, self.head = session, 0, 0
+        self.shutdown = shutdown
         self.text = ""
         self.bulk_head = 0
 
@@ -70,6 +99,8 @@ class Monitor:
         return struct.unpack_from("<I", self.mem, addr)[0]
 
     def collect(self):
+        if self.shutdown:
+            self.shutdown.check()
         end = struct.unpack_from("<Q", self.mem, GUEST + 0x28)[0]
         if end != self.last_log:
             src = max(self.last_log, end - 32768)
@@ -254,6 +285,7 @@ def run_viewer(mon, folder, temp, check=False):
     subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-O2", "-Wall", "-Wextra",
                     "-framework", "AppKit", "-framework", "CoreGraphics",
                     HERE / "GuestView.m", "-o", viewer], check=True)
+    mon.collect()
     with (folder / "viewer.log").open("xb") as log, (temp / "ram").open("rb") as ram:
         cmd = [viewer, str(ram.fileno()), str(FRAME)] + (["--check"] if check else [])
         child = subprocess.Popen(cmd, pass_fds=(ram.fileno(),), stdin=subprocess.DEVNULL,
@@ -262,6 +294,8 @@ def run_viewer(mon, folder, temp, check=False):
             while child.poll() is None:
                 mon.collect()
                 time.sleep(.025)
+            if child.returncode == 8:
+                raise SystemExit("No active display. Open the simulator launcher in Finder on your Mac.")
             if child.returncode:
                 raise RuntimeError(f"Viewer exited ({child.returncode}). Check viewer.log.")
         finally:
@@ -270,7 +304,7 @@ def run_viewer(mon, folder, temp, check=False):
                 run.finish(child)
 
 
-def start(args, folder, report, temp, viewer=run_viewer):
+def start(args, folder, report, temp, viewer=run_viewer, shutdown=None):
     # No state or endpoints are inherited from a development session.
     for key in list(os.environ):
         if key.startswith("VIOLET_"):
@@ -307,9 +341,11 @@ def start(args, folder, report, temp, viewer=run_viewer):
                 "-machine", "memory-backend=ram", "-serial", "stdio"]
         with (folder / "serial.log").open("xb") as uart, (folder / "runtime.log").open("xb") as log:
             t0 = time.monotonic()
+            if shutdown:
+                shutdown.check()
             guest = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=uart, stderr=subprocess.STDOUT)
-            mon = Monitor(memory, guest, log, session)
             try:
+                mon = Monitor(memory, guest, log, session, shutdown)
                 mon.until(lambda: mon.word(GUEST + 8) == session and "home: ready" in mon.text,
                           90, "Home did not become ready")
                 report["ready_seconds"] = round(time.monotonic() - t0, 3)
@@ -397,11 +433,11 @@ def start(args, folder, report, temp, viewer=run_viewer):
                 if args.view or report.get("open_viewer"):
                     viewer(mon, folder, temp)
                     report["viewer_closed"] = True
+                mon.collect()
             finally:
                 try:
-                    mon.collect()
-                finally:
                     guest.stdin.close()
+                finally:
                     run.finish(guest)
 
 
@@ -477,15 +513,21 @@ def main():
         folder = Path(tempfile.mkdtemp(dir=HERE, prefix="result-"))
     print("Results:", folder, flush=True)
     report = {"success": False}
-    try:
-        with tempfile.TemporaryDirectory(dir=HERE, prefix="temporary-") as d:
-            start(args, folder, report, Path(d).resolve())
-        report["success"] = True
-    except (Exception, SystemExit, KeyboardInterrupt) as e:
-        report["error"] = str(e)
-        raise
-    finally:
-        (folder / "run.json").write_text(json.dumps(report, indent=2) + "\n")
+    with Shutdown(args.view or args.console) as shutdown:
+        try:
+            with tempfile.TemporaryDirectory(dir=HERE, prefix="temporary-") as d:
+                start(args, folder, report, Path(d).resolve(), shutdown=shutdown)
+            shutdown.check()
+            report["success"] = True
+        except (Exception, SystemExit, KeyboardInterrupt) as e:
+            if shutdown.signum:
+                reason = signal.Signals(shutdown.signum).name
+                report.update(cancelled=reason, error=f"Simulator cancelled ({reason})")
+                raise SystemExit(128 + shutdown.signum) from None
+            report["error"] = str(e)
+            raise
+        finally:
+            (folder / "run.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 
 

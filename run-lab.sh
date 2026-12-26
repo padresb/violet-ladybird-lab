@@ -21,7 +21,10 @@ fi
 if [[ "$mode" == demo ]]; then
     python3 -B tools/verify_demo.py src/ha-demo-dist.zip "$fixture"
 fi
-case "${LAB_GUEST:-lean}" in
+default_guest=capacity
+if [[ "$mode" == delivery ]]; then default_guest=lean; fi
+guest="${LAB_GUEST:-$default_guest}"
+case "$guest" in
     lean)
         test -r loader/lean.cpio || { echo 'Build the lean guest with loader/build_loader.py and loader/minimal.py first.' >&2; exit 1; }
         base=(python3 -B emu/run_isolated.py --initfs loader/lean.cpio) ;;
@@ -30,6 +33,9 @@ case "${LAB_GUEST:-lean}" in
         base=(python3 -B capacity/run_capacity.py) ;;
     *) echo 'Choose LAB_GUEST=lean or LAB_GUEST=capacity.' >&2; exit 2 ;;
 esac
+if [[ "$mode" == probe ]]; then
+    exec python3 -B fastlaunch/loopback_probe.py --guest "$guest" --seconds "${PROBE_SECONDS:-260}" "$@"
+fi
 if [[ "$mode" != delivery ]]; then
     if ! [[ -r build/browser/ladybird.vbdl && -r build/browser/SHA256SUMS ]]; then
         echo "Run tools/verify_browser.py on the completed ARM64 Actions ZIP first." >&2
@@ -47,15 +53,9 @@ case "$mode" in
         [[ $# -eq 0 ]] || { echo 'The delivery test exits on its own.' >&2; exit 2; }
         "${base[@]}" --fixture-bundle fixture/hademo.vbdl --bundle fixture/haclient.vbdl \
           --name haclient --transient --seconds 12 --expect 'haclient: Home Assistant Demo assets passed' --out "$out" ;;
-    probe)
-        python3 -B tools/probe.py > "$folder/probe.url"
-        "${base[@]}" "${browser[@]}" --start-url-file "$folder/probe.url" \
-          --seconds "${PROBE_SECONDS:-90}" --checkpoint 10 --tap 360 620 --tap-delay 5 --resume \
-          --expect 'starting LibWebView' --out "$out" "$@"
-        python3 -B tools/probe.py "$out" ;;
     demo)
         "${base[@]}" "${browser[@]}" --fixture-bundle "$fixture" \
-          --start-url http://127.0.0.1:8123/ --seconds "${DEMO_SECONDS:-160}" --checkpoint 10 \
+          --start-url http://127.0.0.1:8123/ --seconds "${DEMO_SECONDS:-210}" --checkpoint 10 \
           --expect 'starting LibWebView' --out "$out" "$@"
         echo 'Inspect screen.png and runtime.log for actual dashboard rendering and module requests.' ;;
 esac

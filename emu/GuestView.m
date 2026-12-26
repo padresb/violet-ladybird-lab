@@ -7,7 +7,26 @@
 
 enum { W = 720, H = 1600, SIZE = W * H * 4 };
 static const uint8_t *scanout;
+static const uint32_t *dirtyWords;
 static pid_t parent;
+
+// VioletOS system/compositor/display.rs publishes the frame sequence last.
+// Observe it without ever acknowledging or writing anything into guest RAM.
+static uint64_t frameNumber(void) {
+    if (!dirtyWords || __atomic_load_n(dirtyWords, __ATOMIC_RELAXED) != 0x54524944)
+        return UINT64_MAX;
+    return __atomic_load_n(dirtyWords + 3, __ATOMIC_ACQUIRE);
+}
+
+typedef struct {
+    uint64_t number;
+    NSTimeInterval copiedAt;
+} Snapshot;
+
+static BOOL refreshDue(Snapshot last, uint64_t number, NSTimeInterval now) {
+    // Like the stock viewer, also pick up unannounced writes every 250 ms.
+    return last.number != number || now - last.copiedAt >= 0.25;
+}
 
 static CGImageRef guestImage(void) {
     // Snapshot so AppKit can keep drawing while the guest updates its surface.
@@ -40,8 +59,12 @@ static void lift(void) {
 @property (nonatomic) BOOL touching;
 @end
 
-@implementation GuestView
+@implementation GuestView {
+    Snapshot last;
+}
 - (void)drawRect:(NSRect)dirty {
+    // A concurrent update during the copy must still trigger the next draw.
+    last = (Snapshot){ frameNumber(), NSProcessInfo.processInfo.systemUptime };
     CGImageRef frame = guestImage();
     CGContextDrawImage(NSGraphicsContext.currentContext.CGContext, self.bounds, frame);
     CGImageRelease(frame);
@@ -65,7 +88,9 @@ static void lift(void) {
 }
 - (void)refresh:(NSTimer *)timer {
     if (getppid() != parent) [NSApp terminate:nil];
-    if (self.window.occlusionState & NSWindowOcclusionStateVisible) self.needsDisplay = YES;
+    if ((self.window.occlusionState & NSWindowOcclusionStateVisible)
+        && refreshDue(last, frameNumber(), NSProcessInfo.processInfo.systemUptime))
+        self.needsDisplay = YES;
 }
 @end
 
@@ -77,19 +102,32 @@ int main(int argc, const char *argv[]) {
         off_t offset = strtoll(argv[2], NULL, 10);
         struct stat image;
         if (fd < 3 || offset < 0 || fstat(fd, &image) || image.st_size - offset < SIZE) return 3;
-        scanout = mmap(NULL, SIZE, PROT_READ, MAP_SHARED, fd, offset);
+        size_t length = image.st_size - offset >= SIZE + 16 ? SIZE + 16 : SIZE;
+        scanout = mmap(NULL, length, PROT_READ, MAP_SHARED, fd, offset);
         close(fd);
         if (scanout == MAP_FAILED) return 4;
+        if (length > SIZE) dirtyWords = (const uint32_t *)(scanout + SIZE);
         if (argc == 4) {
             // Headless check of the raw image and input protocol. Never creates an NSApplication.
             if (strcmp(argv[3], "--check")) return 5;
             CGImageRef frame = guestImage();
             if (!frame || CGImageGetWidth(frame) != W || CGImageGetHeight(frame) != H) return 6;
             CGImageRelease(frame);
+            Snapshot sample = { frameNumber(), 1.0 };
+            if (refreshDue(sample, sample.number, 1.125)
+                || !refreshDue(sample, sample.number ^ 1, 1.125)
+                || !refreshDue(sample, sample.number, 1.25)) return 7;
             touch(NSMakePoint(180, 738), NSMakeSize(360, 800));
             usleep(150000);
             lift();
             return 0;
+        }
+        CGDirectDisplayID display;
+        uint32_t count = 0;
+        if (CGGetActiveDisplayList(1, &display, &count) == kCGErrorSuccess && count == 0
+            && CGMainDisplayID() == kCGNullDirectDisplay) {
+            fprintf(stderr, "No active display. Open the simulator launcher in Finder on your Mac.\n");
+            return 8;
         }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

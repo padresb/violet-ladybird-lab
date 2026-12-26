@@ -1,6 +1,6 @@
 # Higher-memory VioletOS test guests
 
-These two disposable guests use the installed ARM64 emulator. Both boot the developer-signed VioletOS build in this folder. Ordinary Preview, its disk and the installed operating system remain unchanged. The regular lab guest is still the default. The larger guests provide a fallback when the browser needs more app memory.
+These two disposable guests use the installed ARM64 emulator. Both boot the developer-signed VioletOS build in this folder. Ordinary Preview, its disk and the installed operating system remain unchanged. The browser and JavaScript tests default to the larger guest. The native asset delivery test uses the smaller guest by default.
 
 ## Use a built guest
 
@@ -51,7 +51,7 @@ All four runs booted with a fresh unpaired disk, verified boot and Shield enforc
 | `demo-1` | The 167,051,264-byte demo bundle served six requests over guest loopback. Free app memory at client launch was 787,388 KiB, compared with 269,724 KiB in the lean guest. The native client received the same nonblocking Shield advisory in both guests. |
 | `ws-native-1` | The guest Python mock and native client passed synthetic rejection, sign-in, subscription, lamp toggle and readback. The protocol checker recorded no Shield advisory. |
 
-Those runs establish guest memory, dynamic linking and native transport. Browser rendering, browser WebSockets, real sign-in, device control, tracking and notifications require independent tests. The synthetic lamp never touches a private home.
+Those runs establish guest memory, dynamic linking and native transport. See the [dashboard tests](../README.md) and [browser WebSocket results](../websocket/README.md) for independent rendering and protocol checks. Real sign-in, device control, tracking and notifications remain untested. The synthetic lamp never touches a private home.
 
 Replay the isolated probes from the lab root. Every launch creates a new evidence directory.
 
@@ -66,14 +66,8 @@ python3 -B capacity/run_python.py --fixture websocket/hademo.vbdl \
 python3 -B capacity/check_websocket.py native capacity/ws-native-next
 ```
 
-The following browser protocol check requires the verified full Ladybird bundle. Use a fresh result name for each attempt. The verifier applies the WebSocket fixture's checks with the Python image pinned. It requires two observed changes in button color and the matching server-side event sequence.
+The browser protocol check requires the verified full Ladybird bundle and the Python-enabled image. Each launch uses a fresh result directory. The verifier requires two observed changes in button color and the matching server-side event sequence.
 
 ```sh
-(cd build/browser && shasum -a 256 -c SHA256SUMS) &&
-python3 -B capacity/run_python.py --fixture websocket/hademo.vbdl \
-  --bundle build/browser/ladybird.vbdl --name ladybird-web --title Ladybird \
-  --start-url http://127.0.0.1:8123/ --seconds 90 --checkpoint 10 \
-  --tap-delay 9 --tap 360 620 --tap 360 620 \
-  --expect 'WS_PROTOCOL browser state_confirmed off' --out capacity/ws-browser-next &&
-python3 -B capacity/check_websocket.py browser capacity/ws-browser-next
+python3 -B websocket/run.py browser --capacity
 ```
