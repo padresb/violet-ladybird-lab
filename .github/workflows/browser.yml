@@ -28,3 +28,11 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 1
+      - name: Keep staged public binaries if final packaging fails
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ladybird-stage-arm64
+          path: recovery-out/
+          if-no-files-found: ignore
+          retention-days: 1
