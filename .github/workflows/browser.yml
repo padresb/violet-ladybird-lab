@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: violet-ladybird-arm64
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   browser:
     runs-on: ubuntu-24.04-arm

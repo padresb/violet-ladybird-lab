@@ -64,16 +64,18 @@ recover_stage() {
     if test -f build/chrome-target/aarch64-unknown-linux-musl/release/violet-ladybird; then
         paths+=(build/chrome-target/aarch64-unknown-linux-musl/release/violet-ladybird)
     fi
+    if run_in_builder cp /etc/ssl/certs/ca-certificates.crt /workspace/build/public-roots.pem; then paths+=(build/public-roots.pem); fi
     tar -czf "$here/recovery-out/stage.tar.gz" "${paths[@]}"
 }
-trap recover_stage ERR
+# EXIT also runs when errexit stops inside a helper function.
+trap 'rc=$?; if ((rc != 0)); then set +e; recover_stage; fi; exit "$rc"' EXIT
 test "$(git -c safe.directory="$PWD/upstream" -C upstream rev-parse HEAD)" = "$engine"
 df -h "$root"
 run_in_builder env CARGO_NET_OFFLINE=true bash /workspace/scripts/build-chrome.sh
 run_in_builder python3 /workspace/scripts/pack-bundle.py --name ladybird-web
-trap - ERR
 mkdir -p "$here/out"
 cp out/ladybird.vbdl "$here/out/"
+trap - EXIT
 cd "$here/out"
 printf '%s %s\n' 'VioletOS' "$os" 'Port' "$port" 'Ladybird' "$engine" > sources.txt
 sha256sum ladybird.vbdl sources.txt | tee SHA256SUMS
