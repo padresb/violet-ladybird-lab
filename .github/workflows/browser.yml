@@ -1,0 +1,30 @@
+name: Build native Ladybird for VioletOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['build.sh', '.github/workflows/browser.yml']
+permissions:
+  contents: read
+concurrency:
+  group: violet-ladybird-arm64
+  cancel-in-progress: false
+jobs:
+  browser:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build and pack ARM64 browser
+        run: bash build.sh
+      - name: Disk usage
+        if: always()
+        run: df -h / /tmp
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ladybird-web-arm64
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
