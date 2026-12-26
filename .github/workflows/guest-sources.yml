@@ -1,0 +1,31 @@
+name: Prepare pinned VioletOS simulator build inputs
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/guest-sources.yml']
+permissions:
+  contents: read
+jobs:
+  sources:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - name: Fetch public source archives pinned by VioletOS kernel/sel4/build.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir src
+          cd src
+          curl --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 -fsSL \
+            https://codeload.github.com/seL4/seL4/tar.gz/refs/tags/17.0.0 -o seL4-17.0.0.tar.gz
+          curl --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 -fsSL \
+            https://codeload.github.com/dgibson/dtc/tar.gz/refs/tags/v1.7.2 -o dtc-1.7.2.tar.gz
+          echo 'cda7844ba516ba8920ba1f24ec8ab98302f0527007c1ec0cfe294aa46443b0fe  seL4-17.0.0.tar.gz' | sha256sum -c -
+          echo '8f1486962f093f28a2f79f01c1fd82f144ef640ceabe555536d43362212ceb7c  dtc-1.7.2.tar.gz' | sha256sum -c -
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: violet-simulator-sources
+          path: src/
+          if-no-files-found: error
+          retention-days: 1
