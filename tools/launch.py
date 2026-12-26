@@ -56,7 +56,9 @@ def main():
     action.add_argument('--check', action='store_true', help='Verify the inputs without launching')
     action.add_argument('--console', action='store_true', help='Start the test console instead of a window')
     p.add_argument('--pace-animation', action='store_true', help='Pace sustained animation at 20 fps')
-    p.add_argument('--accel', choices=['tcg','hvf'], default='tcg')
+    p.add_argument('--test-drawer', action='store_true', help='Time two menu round trips before showing the guest')
+    p.add_argument('--accel', choices=['auto','tcg','hvf'], default='auto',
+                   help='Use Violet’s hardware preflight, or select a specific engine')
     args = p.parse_args()
     os.umask(0o077)
     os.chdir(ROOT)
@@ -82,10 +84,12 @@ def main():
     command = [sys.executable,'-B','fastlaunch/run_fast.py','--guest','capacity','--accel',args.accel,
                '--fixture',fixture,'--bundle',str(bundle),'--name','ladybird-web',
                '--title','HA Demo' if dashboard else 'Ladybird',
-               '--seconds','100' if args.console else '40','--checkpoint','10',
+               '--seconds','240','--wait-dashboard',args.mode,'--checkpoint','10',
                '--expect','starting LibWebView','--out',str(out),'--console' if args.console else '--view']
     if not dashboard:
         command.extend(['--start-url','http://127.0.0.1:8123/'])
+    if args.test_drawer:
+        command.append('--test-drawer')
     os.execv(sys.executable,command)
 
 

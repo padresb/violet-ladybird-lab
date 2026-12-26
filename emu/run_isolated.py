@@ -241,16 +241,33 @@ def network_prompt(mon, name, report):
     return hashlib.sha256(rgb).hexdigest() == "c880331ce4f016a05bab1747df70211e3975d23082cb9955d4a362bccf703260"
 
 
-def observe(mon, folder, name, report, seconds, marker=None, fixture=False, checkpoint=None):
+def observe(mon, folder, name, report, seconds, marker=None, fixture=False, checkpoint=None, dashboard=None):
     started = time.monotonic()
     end = started + seconds
     due = checkpoint
+    if dashboard:
+        if __package__:
+            from .dashboard import visible
+        else:
+            from dashboard import visible
+        sample_at = 5
+        matched = False
     while time.monotonic() < end:
         mon.collect()
         if marker and marker in mon.text:
             return
         state = mon.telemetry()
         elapsed = time.monotonic() - started
+        if dashboard and elapsed >= sample_at:
+            sample_at = elapsed + 1
+            found = (state["mode"] == "app" and not state["paired"] and state["foreground"] == name
+                     and state["pid"] == report["launch"]["pid"]
+                     and visible(mon.mem, FRAME, dashboard == "browser"))
+            if found and matched:
+                report["dashboard_visible_seconds"] = round(elapsed, 3)
+                print(f"Dashboard controls visible after {elapsed:.1f}s", flush=True)
+                return
+            matched = found
         if due and elapsed >= due:
             saved = report.setdefault("checkpoints", [])
             path = folder / f"checkpoint-{len(saved)+1:03d}.png"
@@ -273,6 +290,9 @@ def observe(mon, folder, name, report, seconds, marker=None, fixture=False, chec
                 continue
             raise RuntimeError(f"Guest permission prompt. Review {path}")
         time.sleep(.02)
+    if dashboard:
+        dump_frame(mon.mem, folder / "dashboard-timeout.png")
+        raise TimeoutError("Dashboard controls did not appear. See dashboard-timeout.png and runtime.log.")
     if marker:
         raise TimeoutError(f"Missing guest marker: {marker}")
 
@@ -334,6 +354,12 @@ def start(args, folder, report, temp, viewer=run_viewer, shutdown=None):
     with ram.open("r+b") as stream, mmap.mmap(stream.fileno(), 0) as memory:
         struct.pack_into("<III", memory, CONTROL, VSHM, 1, session)
         cmd = run.machine(image=boot, disk=disk, arch="aarch64", accel=args.accel)
+        actual = cmd[cmd.index("-accel")+1]
+        if actual not in ("tcg", "hvf") or (args.accel != "auto" and actual != args.accel):
+            raise RuntimeError("Unexpected CPU accelerator")
+        report.update(requested_accel=args.accel, accel=actual)
+        print(f"CPU acceleration: {actual}", flush=True)
+        (folder / "acceleration.txt").write_text(actual + "\n")
         if [cmd[i+1] for i, s in enumerate(cmd) if s == "-netdev"] != ["user,id=wifi,restrict=on"]:
             raise RuntimeError("Expected one restricted network interface")
         cmd[0] = str(executable)
@@ -387,7 +413,11 @@ def start(args, folder, report, temp, viewer=run_viewer, shutdown=None):
                     report["launch"] = mon.request(5, app)
                     print("Launch", report["launch"], flush=True)
                     observe(mon, folder, app, report, args.seconds, fixture=bool(args.fixture_bundle),
-                            checkpoint=args.checkpoint)
+                            checkpoint=args.checkpoint, dashboard=getattr(args, "wait_dashboard", None))
+                    if getattr(args, "test_drawer", False):
+                        from dashboard import drawer_test
+                        drawer_test(mon, FRAME, report, args.wait_dashboard == 'browser')
+                        (folder/"timing.json").write_text(json.dumps(report["drawer_test"], indent=2))
                     report["last"] = mon.telemetry()
                     report["screen_png_sha256"] = dump_frame(memory, folder / "screen.png")
                     report.update(mon.processes())
@@ -446,7 +476,7 @@ def main():
     parser.add_argument("--repo", type=Path, default=Path.home() / "Developer/VioletOS")
     parser.add_argument("--app", type=Path, default=Path("/Applications/Violet Agent.app"))
     parser.add_argument("--initfs", type=Path, help="Use a separate initfs.cpio with the installed kernel")
-    parser.add_argument("--accel", choices=("tcg", "hvf"), default="tcg")
+    parser.add_argument("--accel", choices=("tcg", "hvf", "auto"), default="tcg")
     g = parser.add_mutually_exclusive_group()
     g.add_argument("--bundle", type=Path, help="Install this VBDL1 and launch it")
     g.add_argument("--launch", help="Launch a built-in app by name")
@@ -455,6 +485,10 @@ def main():
     parser.add_argument("--name", default="ladybird-web", help="Installed app name")
     parser.add_argument("--title", help="Installed app title")
     parser.add_argument("--seconds", type=float, default=3, help="Guest observation time after launch")
+    parser.add_argument("--wait-dashboard", choices=["dashboard", "browser"],
+                        help="Wait up to --seconds for the pinned demo controls before opening the viewer")
+    parser.add_argument("--test-drawer", action="store_true",
+                        help="Time opening and closing the offline navigation drawer twice")
     parser.add_argument("--checkpoint", type=float, metavar="N",
                         help="Save guest PNG and live telemetry every N seconds while observing startup")
     urls = parser.add_mutually_exclusive_group()
@@ -482,6 +516,10 @@ def main():
         parser.error("--console requires an interactive app without --view or --transient")
     if args.resume and (args.transient or not (args.bundle or args.launch)):
         parser.error("--resume requires an interactive application")
+    if args.wait_dashboard and not (args.name == "ladybird-web" and args.fixture_bundle and args.bundle):
+        parser.error("--wait-dashboard requires a demo fixture and the full browser")
+    if args.test_drawer and not args.wait_dashboard:
+        parser.error("--test-drawer requires --wait-dashboard")
     if not all(math.isfinite(n) and n > 0 for n in [args.seconds, args.tap_delay]):
         parser.error("Expected finite positive wait times")
     if args.checkpoint is not None and (not (args.bundle or args.launch)
@@ -515,8 +553,30 @@ def main():
     report = {"success": False}
     with Shutdown(args.view or args.console) as shutdown:
         try:
-            with tempfile.TemporaryDirectory(dir=HERE, prefix="temporary-") as d:
-                start(args, folder, report, Path(d).resolve(), shutdown=shutdown)
+            def boot():
+                with tempfile.TemporaryDirectory(dir=HERE, prefix="temporary-") as d:
+                    start(args, folder, report, Path(d).resolve(), shutdown=shutdown)
+            try:
+                boot()
+            except (RuntimeError, TimeoutError) as exc:
+                shutdown.check()
+                # A single fresh retry only for a failed automatic HVF boot.
+                # Never retry policy, verification, install or user-input errors.
+                early = str(exc).startswith("QEMU exited (") or str(exc) == "Home did not become ready"
+                if not (args.accel == "auto" and report.get("accel") == "hvf"
+                        and early and "ready_seconds" not in report):
+                    raise
+                for name in ("serial.log", "runtime.log", "acceleration.txt"):
+                    path = folder / name
+                    if path.exists():
+                        path.rename(folder / ("hvf-" + name))
+                print("Hardware startup failed. Retrying with software emulation.", flush=True)
+                report["hvf_startup_failure"] = str(exc)
+                args.accel = "tcg"
+                try:
+                    boot()
+                finally:
+                    report["requested_accel"] = "auto"
             shutdown.check()
             report["success"] = True
         except (Exception, SystemExit, KeyboardInterrupt) as e:

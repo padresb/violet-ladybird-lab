@@ -16,7 +16,7 @@ The verified ARM64 port displayed the official Home Assistant demo on a 720 × 1
 | Simulated WebSocket endpoint | The browser signed in with synthetic data, subscribed and received two state changes with matching readbacks. One earlier run closed with status 137. |
 | Smaller guest | With 297 MiB of app memory, VioletOS closed the demo server and renderer under memory pressure. The default guest has 800 MiB for apps. |
 
-The Energy flow animation can stop updating in extended use. Resizing the page sometimes changed the picture but did not reliably restore interaction. Reopen a fresh session if needed. Click the brightness bar at the desired level. A drag can scroll the page.
+The Energy flow animation can stop updating in extended use. On TCG, the default build stalled after about a minute. With `--pace-animation`, the dashboard still accepted a drawer tap after two minutes and changed the simulated spotlights from 49% to 30% after returning. A separate paced browser run stopped after about three minutes of animation. The app received a tap and drew the touch indicator, but Ladybird produced no new page paint. Neither pacing nor resizing proved a reliable fix. Extended Energy use on HVF is unverified. Reopen a fresh session if needed. Click the brightness bar at the desired level. A drag can scroll the page.
 
 These results cover an offline frontend and a separate [protocol test](websocket/README.md). Live authentication, connecting to a home, background location and notifications remain untested. A diagnostic run found no service worker API in the demo context.
 
@@ -29,7 +29,20 @@ On the Mac, open **VioletLab.app** in this folder, select **Dashboard** or **Ful
 ./Open-Ladybird-Demo.command
 ```
 
-Allow roughly 2–4 minutes for a fresh guest. Click to tap and drag vertically to scroll. The viewer shows the guest's own pixels. Close its window to finish. Each run discards the virtual disk and RAM. Local logs and screenshots stay under `results/`. Use `--check` to validate the selected files without booting or `--console` for a headless session. The launcher checks the demo archive, decompressed frontend files, original and relinked bundles, and guest image before use. No additional Actions run is necessary once the lab is built.
+Allow a few minutes for a fresh guest. The new launchers wait until two consecutive samples show the demo button, brightness bar, lamp glyph and label. If the controls do not appear within four minutes after browser launch, the runner saves a diagnostic screenshot and stops. Click to tap and drag vertically to scroll. The viewer shows the guest's own pixels. Close its window to finish. Each run discards the virtual disk and RAM. Local logs and screenshots stay under `results/`. Use `--check` to validate the selected files without booting or `--console` for a headless session. The launcher checks the demo archive, decompressed frontend files, original and relinked bundles, and guest image before use. No additional Actions run is necessary once the lab is built.
+
+The launchers let Violet check Apple’s Hypervisor framework (HVF) before starting the emulator. If the check fails, the guest uses software emulation (TCG). If an automatically selected HVF guest exits or times out before Home starts, the launcher tries TCG once with fresh storage. It never retries a failed boot verification or a permission denial. The active setting is in `acceleration.txt` beside the run log. Browser rendering stays on the guest CPU in both modes.
+
+To measure response time, add `--test-drawer` to either launcher. This opens and closes the demo drawer twice before presenting the dashboard. `timing.json` records milliseconds after releasing a 150 ms tap, including the first dimming of the page outside the touch mark, appearance of the selected row, and reappearance of the original controls after dismissal. Omit this flag for normal use. Use `--accel tcg` or `--accel hvf` to request one specific mode with no fallback. To test the checks without running the simulator, use `python3 -B -m unittest emu.test_dashboard emu.test_accel`.
+
+On an Apple Silicon Mac, the full-resolution dashboard reached its first page paint 8.75 seconds after starting Ladybird with HVF enabled. Two menu opens showed the following timings in the guest framebuffer. These values exclude the physical mouse and the Mac window's refresh cycle. They are a small sample of this menu only.
+
+| Open | First visible change | Drawer selection visible | Return to demo |
+| --- | ---: | ---: | ---: |
+| First | 383 ms | 458 ms | 308 ms |
+| Second | 351 ms | 408 ms | 315 ms |
+
+The earlier TCG viewer took 43.2 seconds to reach its first page paint after starting Ladybird. In another TCG test, the drawer took roughly three seconds to start moving from the initial touch mark. That observation used a different timing reference and overlapped another guest. Use the same `--test-drawer` command under both acceleration settings for a controlled comparison.
 
 For a new checkout follow the steps below. The public repository contains sources and instructions. The simulator image, demo archive, local signing material and browser binaries stay out of Git.
 
