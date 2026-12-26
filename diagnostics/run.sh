@@ -8,7 +8,11 @@ if [[ $# -gt 1 || ( "$mode" != browser && "$mode" != delivery ) ]]; then
     echo "Usage: bash diagnostics/run.sh [browser|delivery]" >&2
     exit 2
 fi
-test -r ../loader/lean.cpio || { echo 'Build loader/lean.cpio first.' >&2; exit 1; }
+case "${LAB_GUEST:-lean}" in
+    lean) boot=(python3 -B ../emu/run_isolated.py --initfs ../loader/lean.cpio) ;;
+    capacity) boot=(python3 -B ../capacity/run_capacity.py) ;;
+    *) echo 'Choose LAB_GUEST=lean or LAB_GUEST=capacity.' >&2; exit 2 ;;
+esac
 test -r hademo.vbdl || { echo 'Run python3 -B diagnostics/build.py first.' >&2; exit 1; }
 python3 -B - "$mode" <<'PY'
 from pathlib import Path
@@ -31,7 +35,7 @@ mkdir -p results
 folder=$(mktemp -d "$PWD/results/$mode-XXXXXXXX")
 out="$folder/guest"
 echo "Diagnostic evidence will be in $out"
-base=(python3 -B ../emu/run_isolated.py --initfs ../loader/lean.cpio --fixture hademo.vbdl --out "$out")
+base=("${boot[@]}" --fixture hademo.vbdl --out "$out")
 if [[ "$mode" == delivery ]]; then
     "${base[@]}" --bundle haclient.vbdl --name haclient --transient --seconds 10 \
         --expect 'haclient: diagnostic transport passed'

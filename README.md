@@ -58,6 +58,10 @@ For terminal-driven checks, `bash run-lab.sh demo --console` keeps one guest run
 
 Run `python3 -B emu/inspect_guest.py results/<run>/guest` to correlate guest helper paths, HTTP requests, memory pressure, exits and startup failures. If the regular demo stalls, the [separate diagnostic build](diagnostics/README.md) can report module errors and dashboard readiness inside the guest. It instruments a copy of the pinned index. Always retest the unmodified frontend before reporting success.
 
+## Expanded simulator
+
+Use [the high-memory build](capacity/README.md) to compare the same browser on a second guest with 800 MiB available for applications. The default image reports 297 MiB. Run `LAB_GUEST=capacity bash run-lab.sh demo` once built. The public simulator source job fetches and verifies only the two pinned kernel and device tree source archives. The developer image, signing material and session data remain local.
+
 ## Other isolated tests
 
 * The [WebSocket test](websocket/README.md) uses a simulated lamp on an independent mock endpoint. The native ARM64 client and browser page exercise state changes separately from the official demo. No real account or devices are involved.

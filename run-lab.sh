@@ -13,8 +13,15 @@ case "$mode" in
     probe|demo|delivery) ;;
     *) echo 'Choose probe, demo or delivery' >&2; exit 2 ;;
 esac
-base=(python3 -B emu/run_isolated.py --initfs loader/lean.cpio)
-test -r loader/lean.cpio || { echo 'Build the lean guest with loader/build_loader.py and loader/minimal.py first.' >&2; exit 1; }
+case "${LAB_GUEST:-lean}" in
+    lean)
+        test -r loader/lean.cpio || { echo 'Build the lean guest with loader/build_loader.py and loader/minimal.py first.' >&2; exit 1; }
+        base=(python3 -B emu/run_isolated.py --initfs loader/lean.cpio) ;;
+    capacity)
+        test -r capacity/image.json || { echo 'Build the capacity guest with capacity/build.py first.' >&2; exit 1; }
+        base=(python3 -B capacity/run_capacity.py) ;;
+    *) echo 'Choose LAB_GUEST=lean or LAB_GUEST=capacity.' >&2; exit 2 ;;
+esac
 if [[ "$mode" != delivery ]]; then
     if ! [[ -r build/browser/ladybird.vbdl && -r build/browser/SHA256SUMS ]]; then
         echo "Run tools/verify_browser.py on the completed ARM64 Actions ZIP first." >&2
