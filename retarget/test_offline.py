@@ -153,10 +153,15 @@ class TestOffline(unittest.TestCase):
         original = self.main[self.main.index('        if let Some((r, a)) = self.mark.and_then('):]
         original = original[:original.index('        if self.typing != Typing::Off {')]
         relink.TMP.mkdir(parents=True, exist_ok=True)
-        for dashboard, scale in [(True, 1), (False, 2)]:
+        # Compare a native-size port change against the unchanged reference.
+        candidate = os.environ.get('PORT_CHROME')
+        for dashboard, scale in ([(False, 1)] if candidate else [(True, 1), (False, 2)]):
             base = relink.generate(self.main, scale, 360, True, dashboard)
             self.assertNotIn('update_mark(', base)
-            source = relink.generate(self.main, scale, 360, True, dashboard, touch_damage=True)
+            if candidate:
+                source = Path(candidate).read_text()
+            else:
+                source = relink.generate(self.main, scale, 360, True, dashboard, touch_damage=True)
             self.assertIn('redraw |= chrome.mark.is_some() || chrome.typing != Typing::Off;', source)
             self.assertIn('chrome.mark = None;\n                            redraw = true;', source)
             for call in ('ffi::violet_webview_mouse_', 'ffi::violet_webview_scroll(',

@@ -1,0 +1,62 @@
+--- a/targets/board/qemu64.json
++++ b/targets/board/qemu64.json
+@@ -11,7 +11,7 @@
+     "interrupt_controller": "gic-v3"
+   },
+   "memory": {
+-    "ram": {"pa": "0x40000000", "size": "0x40000000", "what": "RAM QEMU gives the machine (-m 1G)"},
++    "ram": {"pa": "0x40000000", "size": "0x60000000", "what": "RAM QEMU gives the machine (-m 1536M)"},
+     "kernel_ram": [
+       {"pa": "0x40000000", "size": "0x01000000"},
+       {"pa": "0x41300000", "size": "0x00d00000"},
+@@ -33,6 +33,6 @@
+   "emulator": {
+     "binary": "qemu-system-aarch64",
+     "machine": "virt,gic-version=3",
+-    "memory": "1G"
++    "memory": "1536M"
+   }
+ }
+--- a/system/supervisor/supervisor.c
++++ b/system/supervisor/supervisor.c
+@@ -230,7 +230,7 @@
+ // 0xc2000000, targets/moto-g-play-2024/board.dts). OPEN_BITS, the Open
+ // Runtime's own: 2^14 (pages.rs RUNTIME_CNODE_BITS), no pool page in it.
+ #if defined(VIOLET_QEMU) && !defined(VIOLET_FOGONA)
+-enum { PROCMGR_BITS = 18 };
++enum { PROCMGR_BITS = VM_AARCH64 ? 19 : 18 };
+ #elif !VM_AARCH64
+ enum { PROCMGR_BITS = 17 };
+ #elif defined(VIOLET_MOTO)
+@@ -1933,6 +1933,10 @@
+                         seL4_CanRead));
+ #endif
+   give_pm(PM_SLOT_POOL + 1, device_untyped(0x60000000, 28));
++#if VM_AARCH64
++  // Lab QEMU64 has 512 MiB of additional RAM, immediately above stock RAM.
++  give_pm(PM_SLOT_POOL + 2, device_untyped(0x80000000, 29));
++#endif
+ #endif
+ #else
+   // The loader leaves "OPEN" at 0x43ffffec after staging the image at
+--- a/runtime/open/pages.rs
++++ b/runtime/open/pages.rs
+@@ -38,7 +38,8 @@
+ } else {
+     1
+ };
+-pub const POOL_CNODE_BITS: u32 = BOARD_CNODE_BITS[BOARD];
++const LAB_QEMU64: bool = BOARD == 0 && cfg!(target_arch = "aarch64");
++pub const POOL_CNODE_BITS: u32 = if LAB_QEMU64 { 19 } else { BOARD_CNODE_BITS[BOARD] };
+ /// The Open Runtime's own CSpace (supervisor.c OPEN_BITS): its endpoints,
+ /// saved replies and its copies of the app threads, no pool page.
+ pub const RUNTIME_CNODE_BITS: u32 = 14;
+@@ -46,7 +47,7 @@
+ /// open_runtime`), or the process manager's (and the host tests').
+ pub const CNODE_BITS: u32 = if cfg!(open_runtime) { RUNTIME_CNODE_BITS } else { POOL_CNODE_BITS };
+ pub const SLOTS: u32 = 1 << CNODE_BITS;
+-pub const POOL_BITS: &[u32] = BOARD_POOL_BITS[BOARD];
++pub const POOL_BITS: &[u32] = if LAB_QEMU64 { &[27, 28, 29] } else { BOARD_POOL_BITS[BOARD] };
+ /// First slot handed out dynamically.
+ pub const SLOT_DYNAMIC: u32 = 64;
+ /// The runtime's heap: the first pool pages (the runtime, pushed apps and

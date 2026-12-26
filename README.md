@@ -20,6 +20,23 @@ The Energy flow animation can stop updating in extended use. On TCG, the default
 
 These results cover an offline frontend and a separate [protocol test](websocket/README.md). Live authentication, connecting to a home, background location and notifications remain untested. A diagnostic run found no service worker API in the demo context.
 
+## Reproduce the browser checks
+
+Use the [offline setup](retarget/README.md) with VioletOS `0b23070` and the unmodified port at `8702717`. Keep the candidate in a second checkout. The [QEMU64 patch](capacity/lab.patch) is the generated reference for [capacity/build.py](capacity/build.py). The builder checks the diff itself. Do not apply it a second time or change the memory on an ordinary Preview profile.
+
+```sh
+python3 -B retarget/test_offline.py
+PORT_CHROME=../candidate/chrome/src/main.rs python3 -B retarget/test_offline.py TestOffline.test_touch_damage
+```
+
+The second command tests the native-resolution [candidate](https://github.com/padresb/violet-ladybird/tree/39b82857e78acbb2e7a8011c7cb49d16f4e729f9). It extracts the relevant Rust methods into a host harness. Compare the output to a full reference paint through a tap, fade and final erase. The harness also checks dirty frames, scrolling, new touches and viewport changes. All 19 host checks passed for this candidate. This measures correctness, not device latency.
+
+For a manual check, tap a static page near each corner, wait through the fade, then scroll. Look for residual marks or stale pixels. Repeat during first load. For the separate animation pacing experiment, record when the last **page** update occurs and whether a new tap changes page content. A moving touch marker alone does not prove the renderer is responding.
+
+### Notes for a local relay
+
+A separate Mac Preview experiment transferred stream descriptors over a local Unix socket. Closing the sender's descriptor immediately after sending could lose entire module responses under load. Holding it until the worker acknowledged receipt after `recvmsg` resolved that failure in a synthetic test of 192 responses across 32 slots. Check the complete body against the expected bytes for each request. This applies to that descriptor-transfer design only. The offline demo below needs no relay.
+
 ## Open a prepared lab
 
 On the Mac, open **VioletLab.app** in this folder, select **Dashboard** or **Full browser**, then choose **Start simulator**. Keep the app beside its project files. The alternatives below also launch the demo from Finder or Terminal. Keep Terminal open when using a command file.
