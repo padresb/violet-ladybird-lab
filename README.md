@@ -4,6 +4,35 @@ A disposable ARM64 browser lab for the official Home Assistant demo. The Mac run
 
 **Public demo only.** The experimental port disables site isolation and Ladybird’s own helper sandbox. Keep the outer guest isolated. Avoid browsing other sites, entering credentials or connecting a real home. The build uses interpreted JavaScript, omits the JIT capability and starts at a blank page unless given an offline start URL. This is an independent experiment.
 
+## What ran
+
+The verified ARM64 port displayed the official Home Assistant demo on a 720 × 1600 guest screen. Touch input changed the floor lamp from 70% to 37%. Scrolling, the navigation drawer and the six-node Energy view also worked. A separate full-screen dashboard build removed the address bar, and the browser version switched both simulated living-room lights off and back on. No dashboard code was rewritten.
+
+| Test | Observation |
+| --- | --- |
+| Original port | The first captured dashboard came about 152 seconds after browser launch, after installing the guest bundles. |
+| Local variants | Redrawing just the startup indicator reduced work while loading. The first page paint took 31–64 seconds in selected runs. Initial paint can precede working controls by many seconds. |
+| JavaScript and resume | A guest-only page handled a trusted touch in a custom element, then retained the result in the same process after a trip to Home. |
+| Simulated WebSocket endpoint | The browser signed in with synthetic data, subscribed and received two state changes with matching readbacks. One earlier run closed with status 137. |
+| Smaller guest | With 297 MiB of app memory, VioletOS closed the demo server and renderer under memory pressure. The default guest has 800 MiB for apps. |
+
+The Energy flow animation can stop updating in extended use. Resizing the page sometimes changed the picture but did not reliably restore interaction. Reopen a fresh session if needed. Click the brightness bar at the desired level. A drag can scroll the page.
+
+These results cover an offline frontend and a separate [protocol test](websocket/README.md). Live authentication, connecting to a home, background location and notifications remain untested. A diagnostic run found no service worker API in the demo context.
+
+## Open a prepared lab
+
+On the Mac, open **VioletLab.app** in this folder, select **Dashboard** or **Full browser**, then choose **Start simulator**. Keep the app beside its project files. The alternatives below also launch the demo from Finder or Terminal. Keep Terminal open when using a command file.
+
+```sh
+./Open-Home-Assistant.command
+./Open-Ladybird-Demo.command
+```
+
+Allow roughly 2–4 minutes for a fresh guest. Click to tap and drag vertically to scroll. The viewer shows the guest's own pixels. Close its window to finish. Each run discards the virtual disk and RAM. Local logs and screenshots stay under `results/`. Use `--check` to validate the selected files without booting or `--console` for a headless session. The launcher checks the demo archive, decompressed frontend files, original and relinked bundles, and guest image before use. No additional Actions run is necessary once the lab is built.
+
+For a new checkout follow the steps below. The public repository contains sources and instructions. The simulator image, demo archive, local signing material and browser binaries stay out of Git.
+
 ## Build the browser
 
 Run [Build native Ladybird for VioletOS](https://github.com/padresb/violet-ladybird-lab/actions/workflows/browser.yml) on the standard public Linux ARM64 runner, or run `bash build.sh` with Docker on a disposable Linux ARM64 host. The script pins the browser, port and OS sources. Alpine edge and its package repositories can change. The Actions artifact expires after one day.
@@ -20,15 +49,17 @@ Keep the verified `build/browser` directory for repeat launches. The simulator, 
 
 ## Build the disposable guest on macOS
 
-The scripts expect the matching Violet Agent Preview image and toolchain in Applications and the [VioletOS checkout](https://github.com/Immortal-Protocols/VioletOS/tree/0b23070dde723306ecc7a61859d184f710fab2d7) in `~/Developer/VioletOS`. The kernel and the installed app remain untouched. The image digest is checked before copying. Use Python 3.9 or later, Git, and Xcode Command Line Tools. See [loader notes](loader/README.md) for the optional shared-library and helper-process check.
+The scripts expect the matching Violet Agent Preview image and toolchain in Applications and the [VioletOS checkout](https://github.com/Immortal-Protocols/VioletOS/tree/0b23070dde723306ecc7a61859d184f710fab2d7) in `~/Developer/VioletOS`. The installed app and its normal Preview image stay untouched. The separate capacity build compiles a developer guest using a patched QEMU64 memory layout. The image digest is checked before copying. Use Python 3.9 or later, Git, and Xcode Command Line Tools. See [loader notes](loader/README.md) for the optional shared-library and helper-process check.
 
 ```sh
 python3 -B loader/build_loader.py
 python3 -B loader/minimal.py
+python3 -B capacity/preflight.py --fetch
+python3 -B capacity/build.py
 python3 -B tools/test_lab.py
 ```
 
-The lean image removes the thirteen optional apps that Home can start in the background, keeping the guest's 12 process slots available for the browser. It retains Home, Agent, the original browser, app manifests, fonts and system services. It adds VioletOS's patched musl loader.
+See [guest prerequisites](capacity/README.md) for the pinned archives and optional Python-enabled build. The smaller lean image removes the thirteen optional apps that Home can start in the background, keeping the guest's 12 process slots available for the browser. It retains Home, Agent, the original browser, app manifests, fonts and system services. It adds VioletOS's patched musl loader.
 
 ## Prepare the public demo
 
@@ -39,12 +70,25 @@ mkdir -p src
 cp -n ~/Downloads/demo-dist.zip src/ha-demo-dist.zip
 python3 -B tools/prepare_demo.py src/ha-demo-dist.zip src/demo
 python3 -B fixture/make_fixture.py --site src/demo
+python3 -B fixture/make_fixture.py --site src/demo --gzip
 bash run-lab.sh delivery
 ```
 
 [Delivery checks](fixture/README.md) fetch six real assets with a separate guest application. This verifies local delivery independently of the browser. The server is confined to guest loopback. The runner accepts the guest network prompt for this test only when the requesting app, PID, policy message and prompt pixels match. QEMU uses restricted networking without a host relay.
 
-## Exercise the browser
+## Build the Mac launcher
+
+Place a clean copy of the pinned public port in `src/violet-ladybird`. These commands compile the local interface, check the 263 other browser files against the verified original and build an ad hoc signed launcher in this folder. The first two commands are only needed when the source checkout is absent.
+
+```sh
+git clone https://github.com/nskpaun/violet-ladybird.git src/violet-ladybird
+git -C src/violet-ladybird checkout --detach 87027179b20eb77ca7313b6fac64d8f5db18805b
+bash mac/build.sh
+```
+
+The launcher's local self-check runs both modes with the system Python. A graphical Mac session is required for the windows. `python3 -B emu/test_cancel.py` checks guest cleanup during installation, console input and viewer startup.
+
+## Exercise the original browser
 
 ```sh
 bash run-lab.sh probe
@@ -64,7 +108,7 @@ Run `python3 -B emu/inspect_guest.py results/<run>/guest` to correlate guest hel
 
 ## Expanded simulator
 
-Use [the high-memory build](capacity/README.md) to compare the same browser on a second guest with 800 MiB available for applications. The default image reports 297 MiB. Run `LAB_GUEST=capacity bash run-lab.sh demo` once built. The public simulator source job fetches and verifies only the two pinned kernel and device tree source archives. The developer image, signing material and session data remain local.
+The browser commands use the [expanded guest](capacity/README.md) with 800 MiB available for applications. The delivery test defaults to the lean image. To compare the smaller guest use `LAB_GUEST=lean bash run-lab.sh demo`. The public simulator source job fetches and verifies only the two pinned kernel and device tree source archives. The developer image, signing material and session data remain local.
 
 ## Other isolated tests
 

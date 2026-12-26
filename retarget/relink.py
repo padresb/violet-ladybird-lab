@@ -78,9 +78,11 @@ def prepare(args, osroot, project, link):
         files['build.rs'] = replace(files['build.rs'], b'dylib=violet_webview', b'dylib=sample')
     else:
         files['src/main.rs'] = generate(files['src/main.rs'].decode(), args.scale, args.css_width,
-                                        args.diagnostics, args.dashboard, args.recover_paint).encode()
+                                        args.diagnostics, args.dashboard, args.recover_paint, args.pace_animation).encode()
         if args.recover_paint:
             files['src/paint_recovery.rs'] = (HERE/'paint_recovery.rs').read_bytes()
+        if args.pace_animation:
+            files['src/pacing.rs'] = (HERE/'pacing.rs').read_bytes()
     for name, data in files.items():
         store(project / name, data)
     for module in ('profile.rs', 'raster.rs'):
@@ -255,6 +257,8 @@ def build(args, osroot, dest):
             report.update(scale=args.scale, css_width=args.css_width, dashboard=args.dashboard)
             if args.recover_paint:
                 report['recover_paint'] = True
+            if args.pace_animation:
+                report['pace_animation'] = True
         out = base/'out'
         out.mkdir()
         (out/(app+'.vbdl')).write_bytes(result)
@@ -274,10 +278,11 @@ def main():
     p.add_argument('--diagnostics',action='store_true')
     p.add_argument('--dashboard',action='store_true',help='Open only the guest demo at startup and omit the browser toolbar')
     p.add_argument('--recover-paint', action='store_true', help='Request a fresh engine frame after unanswered page input')
+    p.add_argument('--pace-animation', action='store_true', help='Pace sustained page animation at approximately 20 fps')
     p.add_argument('--label',help='New result subdirectory under retarget/out')
     args = p.parse_args()
     args.kit = args.kit.resolve()
-    if args.command=='smoke' and (args.diagnostics or args.dashboard or args.recover_paint or args.scale!=1 or args.css_width!=360):
+    if args.command=='smoke' and (args.diagnostics or args.dashboard or args.recover_paint or args.pace_animation or args.scale!=1 or args.css_width!=360):
         p.error('The link smoke test has no browser surface')
     label = args.label or args.command
     if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',label):

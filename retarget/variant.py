@@ -97,7 +97,61 @@ def with_paint_recovery(text):
     return text
 
 
-def generate(text, scale, css_width, diagnostics, dashboard=False, recover_paint=False):
+def with_animation_pacing(text):
+    """Throttle only a sustained stream of real Ladybird paints."""
+    text = replace(text, 'mod raster;', 'mod raster;\nmod pacing;')
+    text = replace(text, '    painted: bool,', '    painted: bool,\n    callbacks: u32,')
+    for dirty in ('true', 'false'):
+        text = replace(text, f'        dirty: {dirty},', f'        callbacks: 0,\n        dirty: {dirty},')
+    text = replace(text, '    st.painted = true;', '''    if DIAGNOSTICS {
+        st.callbacks += 1;
+    }
+    st.painted = true;''')
+    text = replace(text, '    let mut samples = 0;', '''    let mut samples = 0;
+    let mut pacer = pacing::Pacer::default();
+    let mut frame_stats = pacing::Stats::default();''')
+    text = replace(text, '''        if DIAGNOSTICS && samples < 36 && t >= next_sample {
+            profile::report("active", t);
+            samples += 1;
+            next_sample = t + 5_000;
+        }''', '''        if DIAGNOSTICS {
+            if samples < 66 && t >= next_sample {
+                profile::report(if samples < 36 { "active" } else { "delayed" }, t);
+                samples += 1;
+                next_sample = t + if samples < 36 { 5_000 } else { 30_000 };
+            }
+            if let Some(c) = frame_stats.report(t) {
+                let age = frame_stats.last_paint.map_or(-1, |last| t.saturating_sub(last) as i64);
+                log(&format!("page-frames: {t}ms callbacks={} paints={} full={} inputs={} changed={}/{} last_ms={age} paced_ms={}",
+                             c.callbacks, c.paints, c.native, c.inputs, c.changed, c.samples, c.rests_ms));
+            }
+        }''')
+    text = replace(text, '                chrome.progress.painted(t);', '''                pacer.paint(t, st.loading || !sampled_finish);
+                if DIAGNOSTICS {
+                    frame_stats.paint(t, st.callbacks, &st.frame, st.frame_w);
+                    st.callbacks = 0;
+                }
+                chrome.progress.painted(t);''')
+    text = replace(text, '                Ok(ev) => ev,', '''                Ok(ev) => {
+                    pacer.input(t);
+                    if DIAGNOSTICS { frame_stats.input(); }
+                    ev
+                },''')
+    text = replace(text, '                screen.show_all(&canvas);',
+                   '                screen.show_all(&canvas);\n                if DIAGNOSTICS { frame_stats.counts.native += 1; }')
+    text = replace(text, '        // Ladybird\'s work (IPC from the helpers, timers) and its callbacks.',
+                   '''        let contact = touch.is_some() || chrome.pressed.is_some() || chrome.kbd.pressed.is_some();
+        let rest_ms = pacer.rest_ms(if dirty || redraw { now() } else { t }, contact, IDLE_WAIT_MS as u64);
+        if rest_ms > 0 {
+            if DIAGNOSTICS { frame_stats.counts.rests_ms += rest_ms; }
+            std::thread::sleep(std::time::Duration::from_millis(rest_ms));
+            continue;
+        }
+        // Ladybird's work (IPC from the helpers, timers) and its callbacks.''')
+    return text
+
+
+def generate(text, scale, css_width, diagnostics, dashboard=False, recover_paint=False, pace_animation=False):
     if scale not in (1, 2) or not 320 <= css_width <= 720:
         raise ValueError("Unsupported raster or viewport")
     text = replace(text, 'const HOME_PAGE: &str = "https://example.com/";',
@@ -156,7 +210,8 @@ const CSS_WIDTH: u32 = {css_width};''')
         text = as_dashboard(text)
     if recover_paint:
         text = with_paint_recovery(text)
-    return optimize_spinner(text)
+    text = optimize_spinner(text)
+    return with_animation_pacing(text) if pace_animation else text
 
 
 def as_dashboard(text):

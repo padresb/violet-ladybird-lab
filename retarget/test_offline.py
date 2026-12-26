@@ -88,6 +88,29 @@ class TestOffline(unittest.TestCase):
                             '-C','linker='+str(kit/'bin/host-cc'),'-o',exe], check=True, env=env)
             subprocess.run([exe], check=True, env=env)
 
+    def test_pacing(self):
+        for dashboard in (False, True):
+            for recovery in (False, True):
+                base = relink.generate(self.main, 1, 360, True, dashboard, recovery)
+                self.assertNotIn('pacer.', base)
+                source = relink.generate(self.main, 1, 360, True, dashboard, recovery, pace_animation=True)
+                self.assertEqual(source.count('pacer.paint('), 1)
+                self.assertEqual(source.count('ffi::violet_webview_pump('), 1)
+                self.assertEqual(source.count('ffi::violet_webview_resize('), base.count('ffi::violet_webview_resize('))
+                self.assertIn('pacer.paint(t, st.loading || !sampled_finish);', source)
+                self.assertIn('frame_stats.paint(t, st.callbacks, &st.frame, st.frame_w);', source)
+                self.assertLess(source.index('pacer.input(t)'), source.index('pacer.rest_ms('))
+                self.assertLess(source.index('pacer.rest_ms('), source.index('ffi::violet_webview_pump('))
+                self.assertEqual('paint_recovery::' in source, recovery)
+        kit = Path('/Applications/Violet Agent.app/Contents/Resources/toolchain')
+        relink.TMP.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=relink.TMP) as td:
+            exe = Path(td)/'pacing-tests'
+            env = dict(os.environ, TMPDIR=td, SDKROOT=str(kit/'sdk/macosx-tbd'))
+            subprocess.run([kit/'bin/rustc','--edition=2021','--test',relink.HERE/'pacing.rs',
+                            '-C','linker='+str(kit/'bin/host-cc'),'-o',exe], check=True, env=env)
+            subprocess.run([exe], check=True, env=env)
+
     def test_spinner(self):
         # Execute the emitted repaint decision against a recording screen. Use
         # real Mark/Progress values so that touch expiry follows the port.

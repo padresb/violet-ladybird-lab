@@ -34,6 +34,16 @@ The browser starts at `about:blank` unless given an offline URL. With `--diagnos
 
 Both versions draw only the spinner and progress bar while the rest of the loading screen stays still. Real page updates, native input and the final erase of a fading touch still repaint the whole surface. `--dashboard` removes browser controls and opens the in-guest fixture at `http://127.0.0.1:8123/`. It preserves the system strip, page keyboard and the port's existing process settings.
 
+## Optional pacing for sustained page animation
+
+```sh
+python3 -B retarget/relink.py build --dashboard --diagnostics --pace-animation --label paced
+```
+
+After eight painted turns at most 100 ms apart, the Rust UI aims for a 50 ms interval between page frames. It defers the next Ladybird pump in increments of at most 4 ms, checking for input after each increment. A contact, an input event and its following 250 ms, loading, or a break in the stream allow immediate processing. The first paint and idle pump are unchanged. This is a limit on the UI's sustained presentation rate. The separate compositor and page processes retain their original scheduling. This flag is independent of `--recover-paint`.
+
+With `--diagnostics`, `page-frames:` logs five-second windows while active and one quiet window. `callbacks` counts successfully copied Ladybird frames, `paints` counts loop turns with a new frame, and `full` counts full native redraws including touch feedback. `inputs` counts Violet events including lifecycle events. `changed` compares a page-only sample about once a second against the previous sample. The samples can miss short changes. No pixels or signatures are logged. `last_ms` is the age of the latest page paint, or −1 before any, and `paced_ms` totals requested sleep time. The regular 36 memory samples are followed by 30 additional `raster: delayed` samples at 30-second intervals.
+
 ## Optional recovery for a stalled page
 
 ```sh
