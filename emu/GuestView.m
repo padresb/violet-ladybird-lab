@@ -86,7 +86,7 @@ int main(int argc, const char *argv[]) {
             CGImageRef frame = guestImage();
             if (!frame || CGImageGetWidth(frame) != W || CGImageGetHeight(frame) != H) return 6;
             CGImageRelease(frame);
-            touch(NSMakePoint(180, 146), NSMakeSize(360, 800));
+            touch(NSMakePoint(180, 738), NSMakeSize(360, 800));
             usleep(150000);
             lift();
             return 0;
