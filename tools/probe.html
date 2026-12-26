@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Guest browser test</title>
+<style>
+  body { background:#f4f5fc; color:#232442; font:16px/1.4 sans-serif; margin:0 }
+  main { margin:24px }
+  h1 { margin:12px 0 6px; font-size:26px }
+  p { margin:6px 0 }
+  header { color:#5346bc; font-weight:bold; font-size:13px; letter-spacing:2px }
+  footer { position:absolute; top:330px; margin:0 24px; color:#495271; overflow-wrap:anywhere }
+  small { display:block; font-size:13px; margin-top:18px }
+</style>
+<main>
+<header>VIOLETOS / LADYBIRD</header>
+<h1>Browser check</h1>
+<violet-probe>Waiting for JavaScript</violet-probe>
+</main>
+<footer><b>Browser capabilities</b><p id="features">Pending</p><small id="ua"></small></footer>
+<script type="module">
+class Probe extends HTMLElement {
+  async connectedCallback() {
+    const root = this.attachShadow({mode:"open"});
+    const next = () => new Promise(resolve => requestAnimationFrame(resolve));
+    await next();
+    root.innerHTML = `<style>button{position:absolute;left:24px;right:24px;top:169px;width:calc(100% - 48px);height:130px;background:#5544be;color:white;font:bold 20px sans-serif;border:0;border-radius:16px}button.done{background:#13795b}</style>
+      <p>Module loaded. Shadow DOM ready.</p><button type="button">Tap to test input</button>`;
+    const button = root.querySelector("button");
+    button.addEventListener("click", async e => {
+      if (!e.isTrusted) return;
+      await next();
+      button.className = "done";
+      button.textContent = "Touch received";
+    });
+    const features = [
+      ["findLast",!!Array.prototype.findLast], ["WebSocket",!!window.WebSocket],
+      ["IndexedDB","indexedDB" in window], ["CSS grid",CSS.supports("display","grid")],
+      ["ResizeObserver","ResizeObserver" in window], ["Intl",!!window.Intl]
+    ];
+    document.querySelector("#features").textContent = features.map(([k,v])=>k+(v?" available":" missing")).join(" · ");
+    document.querySelector("#ua").textContent = navigator.userAgent;
+  }
+}
+customElements.define("violet-probe",Probe);
+</script>
+</html>

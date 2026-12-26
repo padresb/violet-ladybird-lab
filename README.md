@@ -1,2 +1,59 @@
-# violet-ladybird-lab
-Build and test the full Ladybird engine in an isolated VioletOS ARM64 emulator using public Home Assistant demo data.
+# Ladybird on VioletOS
+
+A disposable ARM64 browser lab for the official Home Assistant demo. The Mac runs QEMU, transfers bundles and captures guest pixels. Ladybird's engine, compositor, JavaScript runtime and the demo HTTP server all run inside the guest when the browser is launched. There is no host WebView, VioletGlass, host web server, browser proxy or relay. Each run starts unpaired with its own temporary disk, RAM and identity.
+
+**Public demo only.** The experimental port disables site isolation. Avoid browsing other sites, entering credentials or connecting a real home. The build uses interpreted JavaScript, omits the JIT capability and starts at a blank page unless given an offline start URL. This is an independent experiment.
+
+## Build the browser
+
+Run [Build native Ladybird for VioletOS](https://github.com/padresb/violet-ladybird-lab/actions/workflows/browser.yml) on the standard public Linux ARM64 runner, or run `bash build.sh` with Docker on a disposable Linux ARM64 host. The script pins the browser, port and OS sources. Alpine edge and its package repositories can change. The Actions artifact expires after one day.
+
+Save the ZIP named `ladybird-web-arm64`. Use the SHA-256 of the complete ZIP shown in the GitHub Actions run. The verifier checks the archive, source pins, inner digests, bundle entry point, capabilities, ARM64 headers, engine components and individual VBDL chunks.
+
+```sh
+python3 -B tools/verify_browser.py ~/Downloads/ladybird-web-arm64.zip "$ZIP_SHA256" build/browser
+```
+
+## Build the disposable guest on macOS
+
+The scripts expect the matching Violet Agent Preview image and toolchain in Applications and the [VioletOS checkout](https://github.com/Immortal-Protocols/VioletOS/tree/0b23070dde723306ecc7a61859d184f710fab2d7) in `~/Developer/VioletOS`. The kernel and the installed app remain untouched. The image digest is checked before copying. Use Python 3.9 or later, Git, and Xcode Command Line Tools. See [loader notes](loader/README.md) for the optional shared-library and helper-process check.
+
+```sh
+python3 -B loader/build_loader.py
+python3 -B loader/minimal.py
+python3 -B tools/test_lab.py
+```
+
+The lean image removes the thirteen optional apps that Home can start in the background, keeping the guest's 12 process slots available for the browser. It retains Home, Agent, the original browser, app manifests, fonts and system services. It adds VioletOS's patched musl loader.
+
+## Prepare the public demo
+
+Use the `demo-dist` artifact from [Home Assistant frontend CI](https://github.com/home-assistant/frontend/actions/runs/51828555548) at [126351fd](https://github.com/home-assistant/frontend/tree/126351fd4abd266233b60ef8a879cd35ddee5916). The artifact is time-limited. The importer verifies its digest and fails closed if it changes. A later build will require a reviewed pin update and may change the module names used by the guest delivery test. No demo data or upstream binaries are checked into this repository.
+
+```sh
+mkdir -p src
+python3 -B tools/prepare_demo.py ~/Downloads/demo-dist.zip src/demo
+python3 -B fixture/make_fixture.py --site src/demo
+bash run-lab.sh delivery
+```
+
+[Delivery checks](fixture/README.md) fetch six real assets with a separate guest application. This verifies local delivery independently of the browser. The server is confined to guest loopback. The runner accepts the guest network prompt for this test only when the requesting app, PID, policy message and prompt pixels match. QEMU uses restricted networking without a host relay.
+
+## Exercise the browser
+
+```sh
+bash run-lab.sh probe
+bash run-lab.sh demo
+bash run-lab.sh demo --view
+```
+
+The offline probe tests an ES module, custom element, shadow DOM, asynchronous painting, a trusted guest tap and app resume. It checks button colors in the raw 720 × 1600 scanout before and after the event. The demo opens the unmodified frontend at `http://127.0.0.1:8123/` in the guest. Home Assistant's public demo uses simulated entities. It cannot establish that login, live WebSockets, location reporting or push notifications work with a real server.
+
+Each invocation records logs, timed captures and a final PNG under `results/`. Inspect the dashboard and test an actual demo control before calling the demo interactive. A launch marker, a logo, preloaded JavaScript or an HTTP 200 alone is insufficient. The optional viewer displays the guest framebuffer and forwards pointer events after the observation period. Close its window to discard the guest. To change the observation period, set `PROBE_SECONDS` or `DEMO_SECONDS` above ten seconds.
+
+## Upstream sources
+
+* [Violet Ladybird port](https://github.com/nskpaun/violet-ladybird/tree/87027179b20eb77ca7313b6fac64d8f5db18805b)
+* [Ladybird engine](https://github.com/LadybirdBrowser/ladybird/tree/21702e463c62b3d82f1994be8726c43689713f33)
+* [VioletOS](https://github.com/Immortal-Protocols/VioletOS)
+* [Home Assistant frontend](https://github.com/home-assistant/frontend)
