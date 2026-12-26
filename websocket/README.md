@@ -14,15 +14,15 @@ The guest's bundled ARM64 CPython runs a loopback-only server on `127.0.0.1:8123
 
 ## Run
 
-Start in the Ladybird lab root. The tests require the lean loader image. The native run works independently of the browser build.
+Start in the Ladybird lab root. The native command uses the lean loader image and works independently of the browser build. The browser command below uses the larger, Python-enabled capacity guest.
 
 ```sh
 python3 -B websocket/build.py
 python3 -B websocket/run.py native
-python3 -B websocket/run.py browser
+python3 -B websocket/run.py browser --capacity
 ```
 
-The browser command requires the verified AArch64 Ladybird bundle and its checksum file under `build/browser`. It waits 90 seconds before the first tap and nine seconds after each tap. For a slower guest try `python3 -B websocket/run.py browser --seconds 150 --tap-delay 15`. Use fresh runs when changing timings.
+The browser command requires the verified AArch64 Ladybird bundle and its checksum file under `build/browser`. It waits 185 seconds before the first tap and 14 seconds after each tap. The browser installation takes additional time. For a slower guest try `python3 -B websocket/run.py browser --capacity --seconds 240 --tap-delay 18`. Use fresh runs when changing timings. The optional `--capacity` flag uses `capacity/run_python.py` and its strict kernel and app-image verifier.
 
 The Python server uses the guest standard library for sockets, JSON and the WebSocket upgrade. The native client is a separate compiled Rust program. It checks the HTTP page, rejects a wrong origin, tries an intentionally invalid synthetic sign-in, verifies a normal sign-in, checks WebSocket control ping and pong, and exercises the lamp and subscription through a clean close. For a deterministic upgrade check it uses the public [RFC 6455 example](https://www.rfc-editor.org/rfc/rfc6455#section-1.3) and verifies the expected server response. Each client frame uses fresh mask bytes from the guest.
 
@@ -30,14 +30,14 @@ The programs are installed only in a newly created guest. The runner verifies bo
 
 ### Evidence
 
-Each invocation prints its result directory under `websocket/results`. The most useful files are:
+Each invocation prints its result directory under `websocket/results` or `capacity/results` for the larger guest. Record these files when comparing runs.
 
 - `run.json` records the emulator configuration, input bundle hashes, permission taps, and app IDs.
 - `runtime.log` contains short `WS_PROTOCOL` phase markers. Server messages identify the native test client separately from browser clients. No tokens or HTTP headers are logged by the fixture.
 - `protocol.json` is written only after the verifier accepts the run. It records the message order, the number of checked browser taps, the runtime log hash and any guest Shield scorer warnings.
 - For browser runs, `screen.png`, `tap-1.png` and `tap-2.png` should show off, on and off. The verifier checks the original scanout hashes, samples fixed interior regions for the blue and amber colors and confirms the same foreground browser PID.
 
-To recheck saved evidence, append `--check websocket/results/<run>/guest` to the appropriate run command with the same bundles. A partial log or missing color check warrants inspection of the guest screenshots and launch status. The absence of a successful result alone cannot identify the cause.
+To recheck saved evidence, append `--check PATH_TO_RUN` with the folder containing `run.json`. Use the original mode, guest type and bundles. A partial log or missing color check warrants inspection of the guest screenshots and launch status. The absence of a successful result alone cannot identify the cause.
 
 ### Offline unit tests
 
@@ -60,3 +60,23 @@ Two fresh native runs with identical guest bundles passed the synthetic off-to-o
 - `results/native-zn6b96cj/guest/protocol.json` records the repeat.
 
 The four server tests and four page-script tests also passed. The initial verification did not include a Ladybird browser run. Only an accepted browser-mode report with two checked taps establishes that the browser interaction worked.
+
+## Full Ladybird browser validation
+
+The verified ARM64 browser passed in `capacity/ws-browser-3`, a fresh 1,536 MiB VioletOS guest with the CPU renderer, Glass disabled and no host network relay. The unmodified browser bundle had SHA-256 `27be4184e46bcd5b1ab5fadefe6088ea7d230889990618ce0550ce4518426492`. Its installation took 76.1 seconds. In this run the first checkpoint showing the ready blue control came 110 seconds after browser launch. The script waited 185 seconds before tapping and 14 seconds after each tap.
+
+| Captured guest frame | Visible test state | Guest verification |
+| --- | --- | --- |
+| `screen.png` | Blue, off | Signed in with the synthetic value and subscribed |
+| `tap-1.png` | Amber, on | Event, state re-read and heartbeat confirmed |
+| `tap-2.png` | Blue, off | Second event, state re-read and heartbeat confirmed |
+
+All sampled control pixels matched their expected colors in all three 720×1600 screenshots. The test stayed in the same foreground process and logged no Shield advisory. This verifies the independent WebSocket page in the guest. It does not establish compatibility with a live Home Assistant installation or the official dashboard.
+
+Recheck the captured run from the lab root with the exact matching bundles and capacity image.
+
+```sh
+python3 -B websocket/run.py browser --capacity --check capacity/ws-browser-3
+```
+
+Earlier attempts exposed two limits to reproducibility. In `capacity/ws-browser-1`, the first tap at 110 seconds arrived before the control was ready. The second tap produced a confirmed off-to-on transition. In `capacity/ws-browser-2`, the runtime closed the GPU helper and browser with status 137 before they reached the page. The runtime reported out-of-memory with 683,716 KiB of guest pool space still free. The cause remains unresolved. The third run used the same browser and fixture binaries, a fresh guest and the longer delay.

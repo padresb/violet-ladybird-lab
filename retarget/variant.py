@@ -5,7 +5,99 @@ def replace(text, before, after):
     return text.replace(before, after)
 
 
-def generate(text, scale, css_width, diagnostics):
+def optimize_spinner(text):
+    """Use the startup animation's two damage rectangles on placeholder-only ticks."""
+    return replace(text, '''            // Everything (a new frame, a change, or the page area animating).
+            let mut canvas = screen.canvas();
+            chrome.draw(&mut canvas, &page.borrow(), t);
+            screen.show_all(&canvas);''', '''            let mut canvas = screen.canvas();
+            let placeholder = Chrome::placeholder(&page.borrow());
+            if placeholder && !dirty && !redraw && chrome.mark.is_none() {
+                // The static placeholder, header and keyboard are already on the surface.
+                spinner(&mut canvas, PLACEHOLDER, t);
+                progress_bar(&mut canvas, chrome.progress.bar(t));
+                screen.show(&canvas, SPIN_BOX);
+                screen.show(&canvas, BAR);
+            } else {
+                chrome.draw(&mut canvas, &page.borrow(), t);
+                screen.show_all(&canvas);
+                // One final full repaint clears the last pixels of a faded touch.
+                if placeholder && chrome.mark.is_some_and(|m| m.look(t).is_none()) {
+                    chrome.mark = None;
+                }
+            }''')
+
+
+def with_paint_recovery(text):
+    """Observe real page callbacks and issue only bounded viewport requests."""
+    text = replace(text, 'mod raster;', 'mod raster;\nmod paint_recovery;')
+    text = replace(text, '    painted: bool,', '    painted: bool,\n    route_changed: bool,')
+    for dirty in ('true', 'false'):
+        text = replace(text, f'        painted: false,\n        dirty: {dirty},',
+                       f'        painted: false,\n        route_changed: false,\n        dirty: {dirty},')
+    text = replace(text, '        st.url = text(ptr, len);', '''        let url = text(ptr, len);
+        st.route_changed |= url != st.url;
+        st.url = url;''')
+    text = replace(text, '    let mut sampled_finish = false;', '''    let mut sampled_finish = false;
+    let mut recovery = paint_recovery::Recovery::default();
+    let mut focused = true;
+    let mut sent_scroll = false;
+    let extra_rows = DEVICE_PIXEL_RATIO.ceil() as u32;''')
+    text = replace(text, '            if std::mem::take(&mut st.started) {', '''            let changed = std::mem::take(&mut st.route_changed);
+            // Ignore startup and count an in-page route only after unanswered input.
+            if focused && sampled_finish && !st.painted && (st.finished ||
+                    (changed && !st.loading && recovery.has_unanswered_input(t))) {
+                recovery.navigated(t);
+            }
+            if std::mem::take(&mut st.started) {''')
+    text = replace(text, '                chrome.progress.painted(t);', '''                if let Some(latency) = recovery.painted(t, st.frame_h as u32) {
+                    if DIAGNOSTICS {
+                        log(&format!("paint-watch: on_paint {t}ms after={latency}ms height={}", st.frame_h));
+                    }
+                }
+                chrome.progress.painted(t);''')
+    text = replace(text, '                match ev.value {', '''                if matches!(ev.value, FOCUS_GAINED | FOCUS_LOST) {
+                    focused = ev.value == FOCUS_GAINED;
+                    recovery.cancel();
+                }
+                match ev.value {''')
+    text = replace(text, '                        touch = Some((x, y, y, false));', '''                        sent_scroll = false;
+                        touch = Some((x, y, y, false));''')
+    text = replace(text, '                        if *moved && dy != 0 {', '''                        if *moved && dy != 0 {
+                            if !sent_scroll {
+                                recovery.input(t);
+                                sent_scroll = true;
+                            }''')
+    tap = '''                                ffi::violet_webview_mouse_up(view, sx, vy);
+                            }'''
+    text = replace(text, tap, tap + '\n                            recovery.input(t);')
+    for prefix in ('                redraw |= ', '                            '):
+        text = replace(text, prefix+'press(&mut chrome, view, key, t);',
+                       prefix+'press(&mut chrome, view, key, t, &mut recovery);')
+    text = replace(text, 'view: *mut ffi::VioletWebView, key: Key, now: u64) -> bool {',
+                   'view: *mut ffi::VioletWebView, key: Key, now: u64, recovery: &mut paint_recovery::Recovery) -> bool {')
+    text = replace(text, '            if !typed.is_empty() {', '''            if !typed.is_empty() || matches!(key, Key::Back | Key::Go) {
+                recovery.input(now);
+            }
+            if !typed.is_empty() {''')
+    text = replace(text, '        let dirty = std::mem::take(&mut page.borrow_mut().dirty);', '''        if recovery.active() {
+            let height = raster::height((chrome.page_bottom() - TOP_BAR_H).max(1) as u32, SCALE as u32);
+            let ready = focused && touch.is_none() && chrome.pressed.is_none()
+                && chrome.kbd.pressed.is_none() && chrome.typing != Typing::Address
+                && sampled_first_paint && !page.borrow().loading;
+            if let Some(request) = recovery.tick(t, height, extra_rows, ready) {
+                if DIAGNOSTICS {
+                    log(&format!("paint-watch: {} {t}ms height={} base={height}", request.stage, request.height));
+                }
+                // Never hold a page borrow when an FFI call may deliver callbacks.
+                unsafe { ffi::violet_webview_resize(view, VIEW_W, request.height) };
+            }
+        }
+        let dirty = std::mem::take(&mut page.borrow_mut().dirty);''')
+    return text
+
+
+def generate(text, scale, css_width, diagnostics, dashboard=False, recover_paint=False):
     if scale not in (1, 2) or not 320 <= css_width <= 720:
         raise ValueError("Unsupported raster or viewport")
     text = replace(text, 'const HOME_PAGE: &str = "https://example.com/";',
@@ -60,4 +152,39 @@ const CSS_WIDTH: u32 = {css_width};''')
                     profile::report("{flag}", t);
                     sampled_{flag} = true;
                 }}''')
+    if dashboard:
+        text = as_dashboard(text)
+    if recover_paint:
+        text = with_paint_recovery(text)
+    return optimize_spinner(text)
+
+
+def as_dashboard(text):
+    """Only the demo's mobile container changes. Keep the guest's 72 px system strip."""
+    text = replace(text, 'const TOP_BAR_H: i32 = 152;', 'const TOP_BAR_H: i32 = 72;')
+    begin = text.index('    let start = std::env::args()')
+    end = text.index('    // The screen first:', begin)
+    text = text[:begin] + '''    // Always start the bundled fixture. Ignore command-line and saved browser URLs.
+    let first = String::from("http://127.0.0.1:8123/");
+
+''' + text[end:]
+    # Keep the page keyboard, touch indicators and native system gestures.
+    # Remove hit targets as well as drawing for the old address and toolbar row.
+    begin = text.index('                    } else if let Some(b) = button_at(x, y)')
+    end = text.index('                    } else if y >= TOP_BAR_H', begin)
+    text = text[:begin] + text[end:]
+    begin = text.index('    fn draw_toolbar(')
+    end = text.index('    /// Whether the page area', begin)
+    text = text[:begin] + '''    fn draw_toolbar(&mut self, c: &mut Canvas, _st: &Page, now: u64) {
+        c.fill(Rect::new(0, 0, W as i32, TOP_BAR_H), rgb(250, 250, 250));
+        progress_bar(c, self.progress.bar(now));
+    }
+
+''' + text[end:]
+    begin = text.index('            let host = host_of(&st.url);')
+    end = text.index('            spinner(c, PLACEHOLDER, now);', begin)
+    text = text[:begin] + '''            let title = self.fonts.medium(40.0);
+            title.centered(c, "Home Assistant", 0, W as i32, TOP_BAR_H + 148, rgb(27, 42, 55));
+            self.fonts.regular(26.0).centered(c, "Offline demo", 0, W as i32, TOP_BAR_H + 204, rgb(71, 85, 100));
+''' + text[end:]
     return text

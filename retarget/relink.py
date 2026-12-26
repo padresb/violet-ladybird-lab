@@ -78,7 +78,9 @@ def prepare(args, osroot, project, link):
         files['build.rs'] = replace(files['build.rs'], b'dylib=violet_webview', b'dylib=sample')
     else:
         files['src/main.rs'] = generate(files['src/main.rs'].decode(), args.scale, args.css_width,
-                                        args.diagnostics).encode()
+                                        args.diagnostics, args.dashboard, args.recover_paint).encode()
+        if args.recover_paint:
+            files['src/paint_recovery.rs'] = (HERE/'paint_recovery.rs').read_bytes()
     for name, data in files.items():
         store(project / name, data)
     for module in ('profile.rs', 'raster.rs'):
@@ -250,7 +252,9 @@ def build(args, osroot, dest):
                       new_entry_sha256=after, needed=deps, bytes=len(result),
                       unchanged_files=len(members)-1, smoke=smoke, diagnostics=smoke or args.diagnostics)
         if not smoke:
-            report.update(scale=args.scale, css_width=args.css_width)
+            report.update(scale=args.scale, css_width=args.css_width, dashboard=args.dashboard)
+            if args.recover_paint:
+                report['recover_paint'] = True
         out = base/'out'
         out.mkdir()
         (out/(app+'.vbdl')).write_bytes(result)
@@ -268,10 +272,12 @@ def main():
     p.add_argument('--scale',type=int,choices=[1,2],default=1,help='Physical pixels per renderer pixel')
     p.add_argument('--css-width',type=int,default=360)
     p.add_argument('--diagnostics',action='store_true')
+    p.add_argument('--dashboard',action='store_true',help='Open only the guest demo at startup and omit the browser toolbar')
+    p.add_argument('--recover-paint', action='store_true', help='Request a fresh engine frame after unanswered page input')
     p.add_argument('--label',help='New result subdirectory under retarget/out')
     args = p.parse_args()
     args.kit = args.kit.resolve()
-    if args.command=='smoke' and (args.diagnostics or args.scale!=1 or args.css_width!=360):
+    if args.command=='smoke' and (args.diagnostics or args.dashboard or args.recover_paint or args.scale!=1 or args.css_width!=360):
         p.error('The link smoke test has no browser surface')
     label = args.label or args.command
     if not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',label):

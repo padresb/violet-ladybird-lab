@@ -49,6 +49,69 @@ class TestOffline(unittest.TestCase):
         with self.assertRaises(ValueError):
             relink.generate(self.main.replace('mod feedback;', 'mod other;'),1,360,True)
 
+    def test_dashboard(self):
+        source = relink.generate(self.main,1,360,True,dashboard=True)
+        self.assertIn('const TOP_BAR_H: i32 = 72;',source)
+        self.assertIn('let first = String::from("http://127.0.0.1:8123/");',source)
+        self.assertNotIn('std::env::args()',source)
+        self.assertNotIn('if ADDRESS_BOX.contains',source)
+        self.assertNotIn('if let Some(b) = button_at',source)
+        self.assertIn('else if y >= TOP_BAR_H',source)
+        self.assertIn('on_text_input_state',source)
+        self.assertIn('Offline demo',source)
+
+    def test_recovery_opt_in(self):
+        for dashboard in (False, True):
+            base = relink.generate(self.main, 1, 360, True, dashboard=dashboard)
+            self.assertNotIn('paint_recovery', base)
+            self.assertNotIn('paint-watch:', base)
+            source = relink.generate(self.main, 1, 360, True, dashboard=dashboard, recover_paint=True)
+            self.assertEqual(source.count('recovery.painted('), 1)
+            self.assertIn('if std::mem::take(&mut st.painted) {\n                if let Some(latency) = recovery.painted(', source)
+            self.assertIn('if !sent_scroll {', source)
+            self.assertIn('if focused && sampled_finish && !st.painted', source)
+            self.assertIn('raster::height((chrome.page_bottom() - TOP_BAR_H)', source)
+            self.assertIn('recovery.cancel();', source)
+            self.assertIn('if DIAGNOSTICS {\n                    log(&format!("paint-watch: {}', source)
+            self.assertNotIn('violet_webview_redeliver_frame', source)
+            for call in ('violet_webview_reload', 'violet_webview_mouse_down', 'violet_webview_mouse_up',
+                         'violet_webview_load', 'violet_webview_set_focus', 'violet_webview_scroll'):
+                self.assertEqual(source.count(call), base.count(call))
+
+    def test_recovery_controller(self):
+        kit = Path('/Applications/Violet Agent.app/Contents/Resources/toolchain')
+        relink.TMP.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=relink.TMP) as td:
+            exe = Path(td)/'recovery-tests'
+            env = dict(os.environ, TMPDIR=td, SDKROOT=str(kit/'sdk/macosx-tbd'))
+            subprocess.run([kit/'bin/rustc','--edition=2021','--test',relink.HERE/'paint_recovery.rs',
+                            '-C','linker='+str(kit/'bin/host-cc'),'-o',exe], check=True, env=env)
+            subprocess.run([exe], check=True, env=env)
+
+    def test_spinner(self):
+        # Execute the emitted repaint decision against a recording screen. Use
+        # real Mark/Progress values so that touch expiry follows the port.
+        branches = set()
+        for dashboard in (False, True):
+            for scale in (1, 2):
+                source = relink.generate(self.main, scale, 360, True, dashboard=dashboard)
+                begin = source.index('        if dirty || redraw || (page_moves && frame_due) {')
+                end = source.index('        } else if chrome.progress.animating()', begin)
+                branches.add(source[begin:end] + '}')
+        self.assertEqual(len(branches), 1)
+        kit = Path('/Applications/Violet Agent.app/Contents/Resources/toolchain')
+        relink.TMP.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=relink.TMP) as td:
+            path = Path(td)
+            (path/'draw.rs').write_text(branches.pop())
+            (path/'feedback.rs').write_bytes((relink.PORT/'chrome/src/feedback.rs').read_bytes())
+            (path/'test.rs').write_bytes((relink.HERE/'spinner_test.rs').read_bytes())
+            env = dict(os.environ, TMPDIR=td, SDKROOT=str(kit/'sdk/macosx-tbd'))
+            subprocess.run([kit/'bin/rustc','--edition=2021','--test',path/'test.rs',
+                            '-C','linker='+str(kit/'bin/host-cc'),'-o',path/'spinner-tests'],
+                           check=True, env=env)
+            subprocess.run([path/'spinner-tests'], check=True, env=env)
+
     def test_raster(self):
         kit = Path('/Applications/Violet Agent.app/Contents/Resources/toolchain')
         relink.TMP.mkdir(parents=True,exist_ok=True)

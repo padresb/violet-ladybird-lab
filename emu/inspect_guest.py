@@ -29,6 +29,7 @@ DIAGNOSTICS = {
     "ipc": r"pipes: none|net: no socket|broken pipe|EMFILE|ENFILE|too many open files|IPC.*(?:fail|disconnect|closed|error)",
     "crash": r"renderer crashed|bad memory access|\(pid \d+\): fault|runtime fault|killed by signal|PANIC|panicked at|VERIFY.*failed",
     "startup": r"violet_webview_\w+ failed|violet-webview:|violet-ladybird: no network",
+    "platform": r"unsupported system call|The system probe failed|Unable to monitor system time zone|Could not install crash report handler",
     "shield_warning": r"shield \d+: scorer says warn",
     "shield_action": r"shield \d+: (?:denied|froze|ended|quarantined)",
     "missing_logs": r"skipped overwritten log",
@@ -86,7 +87,8 @@ def inspect(folder):
     seen_app = launch.get("path") == ROOT or ROOT in paths
     logs = lines("runtime.log")
     for n, line in enumerate(logs, 1):
-        library |= line.startswith("violet-ladybird: bundle " + ROOT + " starting LibWebView")
+        message = line.removeprefix("[open] ")
+        library |= message.startswith("violet-ladybird: bundle " + ROOT + " starting LibWebView")
         first, child, end = START.match(line), EXEC.match(line), EXIT.match(line)
         if first or child:
             if first:
@@ -113,15 +115,15 @@ def inspect(folder):
             free.append(int(oom[6]))
             pressure.append(dict(line=n, process=oom[1], process_kib=int(oom[2]), tables=int(oom[3]),
                                  family_kib=int(oom[4]), cap_kib=int(oom[5]), pool_free_kib=int(oom[6])))
-        hit = re.match(r"^hademo GET (\S+) 200 ", line)
+        hit = re.match(r"^hademo GET (\S+) 200 ", message)
         if hit:
             path = hit[1]
             key = ("index" if path == "/index.html" else "main_js" if path.startswith("/frontend_latest/main.")
                    else "js_chunk" if path.endswith(".js") else "other")
             traffic[key] += 1
-        if line.startswith("hademo response "):
+        if message.startswith("hademo response "):
             traffic["errors"] += 1
-        if line.startswith("haclient GET ") and "HTTP/1.1 200 " in line:
+        if message.startswith("haclient GET ") and "HTTP/1.1 200 " in message:
             traffic["probe_client_200"] += 1
         for kind, pattern in DIAGNOSTICS.items():
             if re.search(pattern, line, re.I):

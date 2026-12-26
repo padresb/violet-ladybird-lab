@@ -85,8 +85,9 @@ def verify(folder, mode, fixture, client):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('native','browser'))
-    parser.add_argument('--seconds', type=int, help='Startup observation before taps, default 90 for browser')
-    parser.add_argument('--tap-delay', type=int, default=9)
+    parser.add_argument('--capacity', action='store_true', help='Use the Python-enabled capacity lab guest')
+    parser.add_argument('--seconds', type=int, help='Startup observation before taps, default 185 for browser')
+    parser.add_argument('--tap-delay', type=int, default=14)
     parser.add_argument('--check', type=Path, help='Verify an existing result directory instead of booting')
     args = parser.parse_args()
     os.umask(0o077)
@@ -97,25 +98,30 @@ def main():
         subprocess.run(['shasum','-a','256','-c','SHA256SUMS'], cwd=BROWSER.parent, check=True)
         client = BROWSER
         options = ['--name','ladybird-web','--title','Ladybird','--start-url',URL,
-                   '--seconds',str(args.seconds or 90),'--checkpoint','10','--tap-delay',str(args.tap_delay),
+                   '--seconds',str(args.seconds or 185),'--checkpoint','10','--tap-delay',str(args.tap_delay),
                    '--expect','WS_PROTOCOL browser state_confirmed off']
         for x,y in TAPS:
             options.extend(['--tap', str(x), str(y)])
     else:
         client = bundle('wsclient')
         options = ['--name','wsclient','--seconds',str(args.seconds or 9),'--transient','--expect',NATIVE_MARKER]
+    base = LAB/'capacity' if args.capacity else HERE
     if args.check:
         out = args.check.resolve()
-        if HERE not in out.parents:
-            raise SystemExit('Check only results under the websocket directory.')
+        if base not in out.parents:
+            raise SystemExit(f'Check only results under {base}.')
     else:
-        root = HERE/'results'
+        root = base/'results'
         root.mkdir(exist_ok=True)
-        out = Path(tempfile.mkdtemp(dir=root, prefix=args.mode+'-'))/'guest'
+        out = Path(tempfile.mkdtemp(dir=root, prefix='ws-'+args.mode+'-'))/'guest'
         print('Evidence in', out, flush=True)
-        subprocess.run([sys.executable, '-B', LAB/'emu/run_isolated.py', '--out', out,
-                        '--initfs', INITFS, '--fixture', fixture, '--bundle', client, *options], check=True)
-    verify(out, args.mode, fixture, client)
+        runner = [base/'run_python.py'] if args.capacity else [LAB/'emu/run_isolated.py', '--initfs', INITFS]
+        subprocess.run([sys.executable, '-B', *runner, '--out', out, '--fixture', fixture,
+                        '--bundle', client, *options], check=True)
+    if args.capacity:
+        subprocess.run([sys.executable, '-B', base/'check_websocket.py', args.mode, out], check=True)
+    else:
+        verify(out, args.mode, fixture, client)
 
 
 if __name__ == '__main__':

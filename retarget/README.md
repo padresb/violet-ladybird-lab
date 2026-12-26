@@ -32,6 +32,19 @@ The linker uses the original `libviolet_webview.so`, the bundle's `libgcc_s.so.1
 
 The browser starts at `about:blank` unless given an offline URL. With `--diagnostics`, search the guest log for `raster:` to see startup, view creation, first paint, first load finish and up to 36 memory samples at five-second intervals during the event loop. These added messages contain timing, initial raster dimensions, pixel ratio, app count and memory statistics in KiB. A first paint or load event alone cannot establish that a dashboard is usable.
 
+Both versions draw only the spinner and progress bar while the rest of the loading screen stays still. Real page updates, native input and the final erase of a fading touch still repaint the whole surface. `--dashboard` removes browser controls and opens the in-guest fixture at `http://127.0.0.1:8123/`. It preserves the system strip, page keyboard and the port's existing process settings.
+
+## Optional recovery for a stalled page
+
+```sh
+python3 -B retarget/relink.py build --dashboard --diagnostics --recover-paint --label recover
+python3 -B retarget/relink.py build --diagnostics --recover-paint --label browser-recover
+```
+
+This option requests a fresh frame after an unanswered tap, drag, forwarded key or subsequent navigation. If a page paint is still missing after 1.2 seconds, it resends the live viewport size. After two unanswered inputs within 30 seconds or a confirmed navigation, it can temporarily grow the viewport by about one CSS pixel if another 1.2 seconds pass without a paint. A larger frame, change of focus or keyboard geometry, or the first loop turn at the 200 ms deadline restores the live viewport height. A ten-second cooldown follows the growth request. An idle dashboard never starts a retry loop. No action is replayed and the page is never reloaded by the controller.
+
+With diagnostics enabled, search `runtime.log` for `paint-watch:` followed by `same-size`, `grow`, `restore` or `on_paint`. The last marker reports the first callback within ten seconds of a request. Confirm a changed page visually because the compositor can return unchanged pixels. The host tests run the controller with simulated timestamps and cover real-paint cancellation, idle screens, input grouping, viewport restoration and cooldown.
+
 ## Run a variant in the disposable guest
 
 ```sh
@@ -45,14 +58,16 @@ python3 -B emu/run_isolated.py --initfs loader/lean.cpio \
 python3 -B tools/probe.py "$variant/probe"
 ```
 
-For the public Home Assistant demo, prepare `fixture/hademo.vbdl` with the lab's guest fixture instructions first.
+The standalone data URL may trigger a separate request for guest network permission from a helper. This runner stops on that prompt. Use the lab's offline probe for the original browser or the guest fixture below for a relinked bundle.
+
+For the public Home Assistant demo, prepare the separate capacity image and `fixture/gzip-hademo.vbdl` with the lab's instructions first. To test the Energy page, open the drawer after startup, select Energy and wait at least 90 seconds before reopening the drawer. Compare screenshots and the diagnostics before and after the interaction.
 
 ```sh
-variant=retarget/out/half
-python3 -B emu/run_isolated.py --initfs loader/lean.cpio \
+variant=retarget/out/recover
+python3 -B capacity/run_capacity.py \
   --bundle "$variant/ladybird-web.vbdl" --name ladybird-web --title Ladybird \
-  --fixture fixture/hademo.vbdl --start-url http://127.0.0.1:8123/ \
-  --seconds 160 --checkpoint 10 --expect 'starting LibWebView' \
+  --fixture fixture/gzip-hademo.vbdl --start-url http://127.0.0.1:8123/ \
+  --seconds 180 --checkpoint 10 --expect 'starting LibWebView' --console \
   --out "$variant/demo"
 ```
 
