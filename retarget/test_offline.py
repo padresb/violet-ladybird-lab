@@ -145,6 +145,45 @@ class TestOffline(unittest.TestCase):
                             '-C','linker='+str(kit/'bin/host-cc'),'-o',exe],check=True,env=env)
             subprocess.run([exe],check=True,env=env)
 
+    def test_touch_damage(self):
+        kit = Path('/Applications/Violet Agent.app/Contents/Resources/toolchain')
+        sdk = subprocess.check_output(['git','-C',Path.home()/'Developer/VioletOS','-c','protocol.allow=never',
+                                       'show', relink.OS_REV+':apps/lib/violet/src/canvas.rs'])
+        feedback = (relink.PORT/'chrome/src/feedback.rs').read_bytes()
+        original = self.main[self.main.index('        if let Some((r, a)) = self.mark.and_then('):]
+        original = original[:original.index('        if self.typing != Typing::Off {')]
+        relink.TMP.mkdir(parents=True, exist_ok=True)
+        for dashboard, scale in [(True, 1), (False, 2)]:
+            base = relink.generate(self.main, scale, 360, True, dashboard)
+            self.assertNotIn('update_mark(', base)
+            source = relink.generate(self.main, scale, 360, True, dashboard, touch_damage=True)
+            self.assertIn('redraw |= chrome.mark.is_some() || chrome.typing != Typing::Off;', source)
+            self.assertIn('chrome.mark = None;\n                            redraw = true;', source)
+            for call in ('ffi::violet_webview_mouse_', 'ffi::violet_webview_scroll(',
+                         'ffi::violet_webview_resize(', 'ffi::violet_webview_pump('):
+                self.assertEqual(base.count(call), source.count(call))
+            def section(start,end):
+                begin = source.index(start)
+                return source[begin:source.index(end,begin)]
+            methods = section('    fn placeholder(', '    /// The page (or its placeholder)')
+            methods += section('    fn page_animating(', '\n}')
+            decision = section('        let mark_only =', '        } else if chrome.progress.animating()')
+            with tempfile.TemporaryDirectory(dir=relink.TMP) as td:
+                path = Path(td)
+                (path/'constants.rs').write_text(f'const SCALE: i32 = {scale};\nconst TOP_BAR_H: i32 = {72 if dashboard else 152};')
+                (path/'canvas.rs').write_bytes(sdk)
+                (path/'feedback.rs').write_bytes(feedback)
+                (path/'raster.rs').write_bytes((relink.HERE/'raster.rs').read_bytes())
+                (path/'overlay.rs').write_text('impl Chrome {\n' + methods + '\n}')
+                (path/'decision.rs').write_text('{\n' + decision + '}\n}')
+                (path/'original.rs').write_text(original)
+                (path/'test.rs').write_bytes((relink.HERE/'touch_test.rs').read_bytes())
+                env = dict(os.environ, TMPDIR=td, SDKROOT=str(kit/'sdk/macosx-tbd'))
+                subprocess.run([kit/'bin/rustc','--edition=2021','--test','-O',path/'test.rs',
+                                '-C','linker='+str(kit/'bin/host-cc'),'-o',path/'touch-tests'],
+                               check=True, env=env)
+                subprocess.run([path/'touch-tests'], check=True, env=env)
+
 
 if __name__=='__main__':
     unittest.main()

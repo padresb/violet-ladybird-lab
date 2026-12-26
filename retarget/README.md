@@ -32,7 +32,17 @@ The linker uses the original `libviolet_webview.so`, the bundle's `libgcc_s.so.1
 
 The browser starts at `about:blank` unless given an offline URL. With `--diagnostics`, search the guest log for `raster:` to see startup, view creation, first paint, first load finish and up to 36 memory samples at five-second intervals during the event loop. These added messages contain timing, initial raster dimensions, pixel ratio, app count and memory statistics in KiB. A first paint or load event alone cannot establish that a dashboard is usable.
 
-Both versions draw only the spinner and progress bar while the rest of the loading screen stays still. Real page updates, native input and the final erase of a fading touch still repaint the whole surface. `--dashboard` removes browser controls and opens the in-guest fixture at `http://127.0.0.1:8123/`. It preserves the system strip, page keyboard and the port's existing process settings.
+Both versions draw only the spinner and progress bar while the rest of the loading screen stays still. Real page updates always repaint the whole surface. `--dashboard` removes browser controls and opens the in-guest fixture at `http://127.0.0.1:8123/`. It preserves the system strip, page keyboard and the port's existing process settings.
+
+## Optional partial redraw for a touch indicator
+
+```sh
+python3 -B retarget/relink.py build --dashboard --diagnostics --pace-animation --touch-damage --label touchfast
+```
+
+`--touch-damage` restores the pixels under a touch from the last complete page frame, draws the native touch indicator, and presents only the affected rectangle. It repaints that rectangle once more to erase the faded mark. The maximum area is 129 × 129 pixels. A page update, scrolling, a replacement tap, keyboard activity, toolbar changes, loading or a mismatched viewport keeps the normal full draw. Host tests compare each update with a full redraw using the pinned SDK canvas and the original overlay code at both scales.
+
+For a timing comparison use `paced` as the baseline. Both builds send the same page input on release. Measure from release to the visible change in the page, excluding the touch indicator. The `full` counter excludes partial updates, so fewer full redraws alone cannot establish faster page response.
 
 ## Optional pacing for sustained page animation
 

@@ -151,7 +151,91 @@ def with_animation_pacing(text):
     return text
 
 
-def generate(text, scale, css_width, diagnostics, dashboard=False, recover_paint=False, pace_animation=False):
+def with_touch_damage(text):
+    """Restore only a touch overlay on an otherwise stationary page."""
+    # Share the port's clip and alpha blending code with the full draw.
+    start = text.index('        if let Some((r, a)) = self.mark.and_then(')
+    end = text.index('        if self.typing != Typing::Off {', start)
+    mark = text[start:end]
+    text = text[:start] + '        self.draw_mark(c, now);\n' + text[end:]
+    methods = '''    fn draw_mark(&self, c: &mut Canvas, now: u64) {
+        let bottom = self.page_bottom();
+''' + mark + '''    }
+
+    /// Reuse the mapped page only when it exactly matches the current viewport.
+    fn update_mark(&self, c: &mut Canvas, st: &Page, previous: u64, now: u64) -> Option<Rect> {
+        let m = self.mark?;
+        if self.typing != Typing::Off || self.pressed.is_some() || self.kbd.pressed.is_some()
+            || self.progress.animating() || st.loading
+            || st.frame_w != VIEW_W as usize || st.frame_h != VIEW_H as usize
+            || st.frame.len() != st.frame_w * st.frame_h
+            || !(0..W as i32).contains(&m.x) || !(TOP_BAR_H..H as i32).contains(&m.y) {
+            return None;
+        }
+        // A replacement touch always forces a full draw. For a single touch
+        // cover both radii, retaining the previous one for the final erase.
+        let reach = [previous, now].into_iter().filter_map(|t| m.look(t))
+            .map(|(r, _)| r.ceil() as i32).max()?;
+        let rect = Rect::new(m.x - reach, m.y - reach, m.x + reach + 1, m.y + reach + 1)
+            .intersect(Rect::new(0, TOP_BAR_H, W as i32, H as i32));
+        let (left, right) = (rect.x0 as usize, rect.x1 as usize);
+        for y in rect.y0 as usize..rect.y1 as usize {
+            let base = (y - TOP_BAR_H as usize) / SCALE as usize * st.frame_w;
+            let row = &mut c.px[y * W + left..y * W + right];
+            if SCALE == 1 {
+                row.copy_from_slice(&st.frame[base + left..base + right]);
+            } else {
+                for (i, dest) in row.iter_mut().enumerate() {
+                    *dest = st.frame[base + (left + i) / SCALE as usize];
+                }
+            }
+        }
+        self.draw_mark(c, now);
+        Some(rect)
+    }
+
+'''
+    text = replace(text, '    /// The page (or its placeholder)', methods + '    /// The page (or its placeholder)')
+    # Keep every original redraw reason, including moving a finger into a
+    # scroll. Distinguish one new page contact from combined event batches.
+    text = replace(text, '        let mut redraw = false;', '''        let mut redraw = false;
+        let mut mark_down = false;''')
+    text = replace(text, '''                    } else if y >= TOP_BAR_H && y < chrome.page_bottom() {''',
+                   '''                    } else if y >= TOP_BAR_H && y < chrome.page_bottom() {
+                        redraw |= chrome.mark.is_some() || chrome.typing != Typing::Off;''')
+    text = replace(text, '''                        chrome.mark = Some(Mark::down(x, y, t));
+                        redraw = true;''', '''                        chrome.mark = Some(Mark::down(x, y, t));
+                        mark_down = true;''')
+    text = replace(text, '''    fn page_animating(&self, st: &Page, now: u64) -> bool {
+        self.mark.is_some_and(|m| m.look(now).is_some()) || Self::placeholder(st)''',
+                   '''    fn page_animating(&self, st: &Page, _now: u64) -> bool {
+        // Keep one last tick to restore the pixels under an expired mark.
+        self.mark.is_some() || Self::placeholder(st)''')
+    text = replace(text, '        let frame_due = t.saturating_sub(drawn_at) >= FRAME_MS;',
+                   '''        let mark_only = !dirty && !redraw && chrome.mark.is_some();
+        let redraw = redraw || mark_down;
+        let frame_due = t.saturating_sub(drawn_at) >= FRAME_MS;''')
+    text = replace(text, '            if placeholder && !dirty && !redraw && chrome.mark.is_none() {',
+                   '''            let damage = if mark_only {
+                chrome.update_mark(&mut canvas, &page.borrow(), drawn_at, t)
+            } else {
+                None
+            };
+            if let Some(rect) = damage {
+                screen.show(&canvas, rect);
+            } else if placeholder && !dirty && !redraw && chrome.mark.is_none() {''')
+    return replace(text, '''                // One final full repaint clears the last pixels of a faded touch.
+                if placeholder && chrome.mark.is_some_and(|m| m.look(t).is_none()) {
+                    chrome.mark = None;
+                }
+            }''', '''            }
+            if chrome.mark.is_some_and(|m| m.look(t).is_none()) {
+                chrome.mark = None;
+            }''')
+
+
+def generate(text, scale, css_width, diagnostics, dashboard=False, recover_paint=False, pace_animation=False,
+             touch_damage=False):
     if scale not in (1, 2) or not 320 <= css_width <= 720:
         raise ValueError("Unsupported raster or viewport")
     text = replace(text, 'const HOME_PAGE: &str = "https://example.com/";',
@@ -211,6 +295,8 @@ const CSS_WIDTH: u32 = {css_width};''')
     if recover_paint:
         text = with_paint_recovery(text)
     text = optimize_spinner(text)
+    if touch_damage:
+        text = with_touch_damage(text)
     return with_animation_pacing(text) if pace_animation else text
 
 
