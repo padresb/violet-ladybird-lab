@@ -102,14 +102,15 @@ def build(args, stage, app, site):
         (root/'site').mkdir()
         info.update(assets(site,root/'site',args.gzip))
     program=root/'bin'/app
-    image.build_rust(HERE/('server.rs' if server else 'client.rs'),program,'aarch64')
+    client = 'gzip_client.rs' if args.gzip else 'client.rs'
+    image.build_rust(HERE/('server.rs' if server else client),program,'aarch64')
     program.with_suffix(".d").unlink(missing_ok=True)
     program.chmod(0o755)
     image.release_gate({'bin/'+app:(program.read_bytes(),0o100755)},set(),False,'aarch64')
     manifest='caps: net\n'+('serve: apps\n' if server else '')
     blob=vbundle.pack_bundle(root,'bin/'+app,manifest,chunked=True)
     info.update(bytes=len(blob),sha256=hashlib.sha256(blob).hexdigest())
-    name=('test-' if args.test else '')+app
+    name=('test-' if args.test else 'gzip-' if args.gzip else '')+app
     tmp=stage/(name+'.vbdl')
     tmp.write_bytes(blob)
     tmp.replace(HERE/tmp.name)
@@ -126,6 +127,8 @@ def main():
     p.add_argument('--repo',type=Path,default=Path.home()/'Developer/VioletOS')
     p.add_argument('--toolchain',type=Path,default=Path('/Applications/Violet Agent.app/Contents/Resources/toolchain'))
     args=p.parse_args()
+    if args.test and args.gzip:
+        p.error('--gzip requires --site')
     setup(args.repo,args.toolchain)
     with tempfile.TemporaryDirectory(dir=WORK/'tmp') as scratch:
         stage=Path(scratch)

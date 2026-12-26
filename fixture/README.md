@@ -20,6 +20,21 @@ The probe expects the demo pinned by `prepare_demo.py`. It reads the HTML, disco
 
 Check the result folder's `run.json` for verified boot, disabled relay and expected marker. In `runtime.log`, look for `hademo GET` lines for the index, main script and initial JavaScript chunks. The server logs only the first few responses and omits request headers and query strings.
 
+## Faster fixture installation
+
+Run from this directory. Keep the ordinary fixture for baseline tests. The gzip build has separate filenames and a guest client that checks encoding negotiation. It reduces the installed demo from 159 MiB to 36 MiB. Only clients that explicitly accept gzip can read compressed assets. The verifier checks both payloads against the pinned ZIP, including exact decompressed bytes and content types for all 3,773 files. The ZIP's `_headers` hosting configuration is excluded.
+
+```sh
+python3 -B make_fixture.py --site ../src/demo --gzip
+python3 -B ../tools/verify_demo.py ../src/ha-demo-dist.zip hademo.vbdl gzip-hademo.vbdl
+python3 -B ../capacity/run_capacity.py --fixture gzip-hademo.vbdl \
+  --bundle gzip-haclient.vbdl --name haclient --transient --seconds 9 \
+  --expect 'haclient: gzip delivery passed'
+LAB_GUEST=capacity LAB_GZIP=1 bash ../run-lab.sh demo
+```
+
+The last two commands require the expanded simulator. The last also needs the verified browser. The unmodified demo launcher validates the site against the archive before each launch, so keep `src/ha-demo-dist.zip` in place.
+
 ## Synthetic regression test
 
 This small test avoids a dependency on the public artifact. It covers the root page, JavaScript, a 128 KiB body spanning multiple socket buffers, HEAD, a missing file, an invalid path, a wrong host, and an unsupported method.

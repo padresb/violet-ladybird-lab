@@ -13,6 +13,14 @@ case "$mode" in
     probe|demo|delivery) ;;
     *) echo 'Choose probe, demo or delivery' >&2; exit 2 ;;
 esac
+fixture=fixture/hademo.vbdl
+if [[ "${LAB_GZIP:-0}" == 1 ]]; then
+    [[ "$mode" == demo ]] || { echo 'LAB_GZIP=1 requires demo.' >&2; exit 2; }
+    fixture=fixture/gzip-hademo.vbdl
+fi
+if [[ "$mode" == demo ]]; then
+    python3 -B tools/verify_demo.py src/ha-demo-dist.zip "$fixture"
+fi
 case "${LAB_GUEST:-lean}" in
     lean)
         test -r loader/lean.cpio || { echo 'Build the lean guest with loader/build_loader.py and loader/minimal.py first.' >&2; exit 1; }
@@ -46,7 +54,7 @@ case "$mode" in
           --expect 'starting LibWebView' --out "$out" "$@"
         python3 -B tools/probe.py "$out" ;;
     demo)
-        "${base[@]}" "${browser[@]}" --fixture-bundle fixture/hademo.vbdl \
+        "${base[@]}" "${browser[@]}" --fixture-bundle "$fixture" \
           --start-url http://127.0.0.1:8123/ --seconds "${DEMO_SECONDS:-160}" --checkpoint 10 \
           --expect 'starting LibWebView' --out "$out" "$@"
         echo 'Inspect screen.png and runtime.log for actual dashboard rendering and module requests.' ;;
