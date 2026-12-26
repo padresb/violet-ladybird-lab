@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebSocket protocol test</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f7f5ef; color:#16213b; font:16px/1.4 system-ui,sans-serif }
+header, main { margin:0 24px }
+header { padding:25px 0 11px; border-bottom:1px solid #d2d4da; font-size:11px; font-weight:700; letter-spacing:1.5px }
+h1 { font-size:30px; line-height:1.2; margin:23px 0 6px; letter-spacing:-1px }
+p { margin:0; font-size:14px; color:#4d5870 }
+button { appearance:none; position:absolute; left:24px; top:169px; height:130px;
+  width:calc(100% - 48px); border:0; border-radius:22px; padding:0 20px;
+  background:#d7dae1; color:#364058; text-align:left; font:inherit; opacity:1 }
+button[data-state="off"] { color:#fff; background:#344367 }
+button[data-state="on"] { color:#2d2417; background:#ffcb69 }
+button:focus-visible { outline:3px solid #177f77; outline-offset:4px }
+button svg, #state, .switch { position:absolute; top:50%; transform:translateY(-50%) }
+button svg { left:20px; width:45px; height:45px; display:block }
+#state { left:82px; font-size:28px; font-weight:600 }
+.switch { right:20px; width:52px; height:31px; border:2px solid currentColor; border-radius:20px }
+.switch::after { content:""; position:absolute; top:3px; left:3px; border-radius:50%; background:currentColor; width:21px; height:21px }
+button[data-state="on"] .switch::after { left:24px }
+section { position:absolute; top:315px; left:24px; right:24px }
+#note { min-height:46px; color:#16213b; font-weight:500 }
+dl { margin:0 }
+dt, dd { margin:0; padding:13px 0; font-size:14px }
+dt { float:left; color:#4d5870 }
+dd { text-align:right; font-weight:600; border-bottom:1px solid #d2d4da }
+footer { margin:20px 0; font-size:13px; color:#4d5870 }
+</style>
+</head>
+<body>
+<header>HOME ASSISTANT &nbsp; / &nbsp; PROTOCOL TEST</header>
+<main>
+<h1>Reading light</h1>
+<p>One simulated lamp in this guest.</p>
+<button id="toggle" disabled aria-label="Toggle simulated reading light" aria-pressed="false">
+<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M15 31c0-4-5-7-5-14a14 14 0 0 1 28 0c0 7-5 10-5 14Z M17 36h14 M20 41h8 M23 30v-9l-4-4 M23 21l5-4"/>
+</svg>
+<span id="state">Wait</span>
+<span class="switch" aria-hidden="true"></span>
+</button>
+<section>
+<p id="note" role="status" aria-live="polite">Starting the WebSocket test…</p>
+<dl>
+<dt>Connection</dt><dd id="link">Opening…</dd>
+<dt>Subscription</dt><dd id="sub">Waiting</dd>
+<dt>Last event</dt><dd id="last">None</dd>
+</dl>
+<footer>This test uses a local mock and a fake sign-in. It has no connection to a real home.</footer>
+</section>
+</main>
+<script>
+(function () {
+  "use strict";
+  var button = document.getElementById("toggle");
+  function text(id, value) { document.getElementById(id).textContent = value; }
+  var entity = "light.violet_protocol_demo", socket, phase = "start", next = 1;
+  var current, subscribed, readId, callId, pingId, action, eventState, eventContext, timer;
+  function fail(reason) {
+    if (phase === "failed") return;
+    phase = "failed";
+    clearTimeout(timer);
+    button.disabled = true;
+    button.removeAttribute("data-state");
+    text("state", "Error");
+    text("note", reason);
+    text("link", "Stopped");
+    if (socket) socket.close();
+  }
+  function deadline() {
+    clearTimeout(timer);
+    timer = setTimeout(function () { fail("Timed out during " + phase + "."); }, 35000);
+  }
+  function check(condition) { if (!condition) throw new Error("Unexpected protocol response"); }
+  function send(message) { socket.send(JSON.stringify(message)); }
+  function command(type, fields) {
+    var data = fields || {};
+    data.id = next++;
+    data.type = type;
+    send(data);
+    return data.id;
+  }
+  function show(state) {
+    current = state;
+    button.setAttribute("data-state", state);
+    button.setAttribute("aria-pressed", state === "on" ? "true" : "false");
+    button.disabled = false;
+    text("state", state === "on" ? "On" : "Off");
+    phase = "ready";
+    clearTimeout(timer);
+  }
+  function receive(message) {
+    if (phase === "start" && message.type === "auth_required") {
+      phase = "mock sign-in";
+      send({type:"auth", access_token:"SYNTHETIC_VIOLET_PROTOCOL_TEST_ONLY"});
+    } else if (phase === "mock sign-in" && message.type === "auth_ok") {
+      phase = "initial state";
+      text("link", "Local WebSocket");
+      readId = command("get_states");
+    } else if (message.type === "result" && message.id === readId && message.success &&
+               (phase === "initial state" || phase === "readback")) {
+      check(message.result.length === 1 && message.result[0].entity_id === entity);
+      var lamp = message.result[0];
+      if (phase === "initial state") {
+        check(lamp.state === "off");
+        phase = "subscription";
+        subscribed = command("subscribe_events", {event_type:"state_changed"});
+      } else {
+        check(lamp.state === eventState && lamp.context.id === eventContext);
+        phase = "confirmation";
+        pingId = command("ping");
+      }
+    } else if (phase === "subscription" && message.type === "result" &&
+               message.id === subscribed && message.success) {
+      text("sub", "state_changed");
+      text("note", "Tap the switch to test the event stream.");
+      show("off");
+    } else if (phase === "toggle") {
+      if (message.type === "event" && message.id === subscribed) {
+        var event = message.event, data = event.data;
+        check(event.event_type === "state_changed" && data.entity_id === entity);
+        check(data.old_state.entity_id === entity && data.old_state.state === current);
+        check(data.new_state.entity_id === entity && data.new_state.state === (current === "off" ? "on" : "off"));
+        eventState = data.new_state.state;
+        eventContext = data.new_state.context.id;
+        check(eventContext && event.context.id === eventContext);
+      } else {
+        check(message.type === "result" && message.id === callId && message.success);
+        action = message.result.context.id;
+        check(action);
+      }
+      if (eventState && action) {
+        check(action === eventContext);
+        phase = "readback";
+        readId = command("get_states");
+      }
+    } else if (phase === "confirmation" && message.type === "pong" && message.id === pingId) {
+      text("last", current + " → " + eventState);
+      text("note", "The event and latest state agree.");
+      show(eventState);
+    } else {
+      fail("Unexpected reply during " + phase + ".");
+    }
+  }
+
+  button.addEventListener("click", function (ev) {
+    if (!ev.isTrusted || phase !== "ready") return;
+    button.disabled = true;
+    phase = "toggle";
+    action = eventState = eventContext = null;
+    text("note", "Checking the event and current state…");
+    deadline();
+    try {
+      callId = command("call_service", {domain:"light", service:"toggle", service_data:{}, target:{entity_id:entity}});
+    } catch (_) { fail("Could not send the test action."); }
+  });
+
+  if (location.origin !== "http://127.0.0.1:8123") return fail("This page requires the guest fixture.");
+  if (typeof WebSocket !== "function") return fail("WebSocket is unavailable.");
+  try {
+    socket = new WebSocket("ws://127.0.0.1:8123/api/websocket");
+    socket.onmessage = function (event) {
+      try { receive(JSON.parse(event.data)); }
+      catch (_) { fail("Invalid message during " + phase + "."); }
+    };
+    socket.onerror = function () { fail("WebSocket error during " + phase + "."); };
+    socket.onclose = function () { fail("Connection closed during " + phase + "."); };
+    deadline();
+  } catch (_) { fail("WebSocket could not start."); }
+})();
+</script>
+</body></html>

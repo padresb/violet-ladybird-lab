@@ -58,6 +58,11 @@ For terminal-driven checks, `bash run-lab.sh demo --console` keeps one guest run
 
 Run `python3 -B emu/inspect_guest.py results/<run>/guest` to correlate guest helper paths, HTTP requests, memory pressure, exits and startup failures. If the regular demo stalls, the [separate diagnostic build](diagnostics/README.md) can report module errors and dashboard readiness inside the guest. It instruments a copy of the pinned index. Always retest the unmodified frontend before reporting success.
 
+## Other isolated tests
+
+* The [WebSocket test](websocket/README.md) uses a simulated lamp on an independent mock endpoint. The native ARM64 client and browser page exercise state changes separately from the official demo. No real account or devices are involved.
+* The [local chrome relink](retarget/README.md) lets a developer adjust the Rust toolbar, trace paint events or compare backing store sizes without recompiling Ladybird. Use an unmodified port checkout at the revision below. These variants retain the original engine libraries, interpreter mode and guest permissions.
+
 ## Upstream sources
 
 * [Violet Ladybird port](https://github.com/nskpaun/violet-ladybird/tree/87027179b20eb77ca7313b6fac64d8f5db18805b)
