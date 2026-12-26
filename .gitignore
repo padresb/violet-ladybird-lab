@@ -22,3 +22,5 @@ __pycache__/
 /fixture/*/
 /emu/*/
 .DS_Store
+/diagnostics/*/
+/recovery/

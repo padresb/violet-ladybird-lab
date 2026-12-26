@@ -2,7 +2,7 @@
 
 A disposable ARM64 browser lab for the official Home Assistant demo. The Mac runs QEMU, transfers bundles and captures guest pixels. Ladybird's engine, compositor, JavaScript runtime and the demo HTTP server all run inside the guest when the browser is launched. There is no host WebView, VioletGlass, host web server, browser proxy or relay. Each run starts unpaired with its own temporary disk, RAM and identity.
 
-**Public demo only.** The experimental port disables site isolation. Avoid browsing other sites, entering credentials or connecting a real home. The build uses interpreted JavaScript, omits the JIT capability and starts at a blank page unless given an offline start URL. This is an independent experiment.
+**Public demo only.** The experimental port disables site isolation and Ladybird’s own helper sandbox. Keep the outer guest isolated. Avoid browsing other sites, entering credentials or connecting a real home. The build uses interpreted JavaScript, omits the JIT capability and starts at a blank page unless given an offline start URL. This is an independent experiment.
 
 ## Build the browser
 
@@ -32,7 +32,8 @@ Use the `demo-dist` artifact from [Home Assistant frontend CI](https://github.co
 
 ```sh
 mkdir -p src
-python3 -B tools/prepare_demo.py ~/Downloads/demo-dist.zip src/demo
+cp -n ~/Downloads/demo-dist.zip src/ha-demo-dist.zip
+python3 -B tools/prepare_demo.py src/ha-demo-dist.zip src/demo
 python3 -B fixture/make_fixture.py --site src/demo
 bash run-lab.sh delivery
 ```
@@ -52,6 +53,10 @@ The offline probe tests an ES module, custom element, shadow DOM, asynchronous p
 Each invocation records logs, timed captures and a final PNG under `results/`. Inspect the dashboard and test an actual demo control before calling the demo interactive. A launch marker, a logo, preloaded JavaScript or an HTTP 200 alone is insufficient. The optional viewer displays the guest framebuffer and forwards pointer events after the observation period. Close its window to discard the guest. To change the observation period, set `PROBE_SECONDS` or `DEMO_SECONDS` above ten seconds.
 
 For terminal-driven checks, `bash run-lab.sh demo --console` keeps one guest running. Enter `frame` to capture its current pixels, `tap X Y` to send a touch in 720 × 1600 guest coordinates or `quit` to close it. The test console accepts taps only on the original foreground app, stops after 15 minutes idle and opens no network port. Each sample records the guest process paths, slot counts, frame digest and input. The same process records also appear in timed snapshots. Use `python3 -B emu/check_view.py` for a headless viewer and input check against the built-in browser.
+
+## Diagnose a stalled demo
+
+Run `python3 -B emu/inspect_guest.py results/<run>/guest` to correlate guest helper paths, HTTP requests, memory pressure, exits and startup failures. If the regular demo stalls, the [separate diagnostic build](diagnostics/README.md) can report module errors and dashboard readiness inside the guest. It instruments a copy of the pinned index. Always retest the unmodified frontend before reporting success.
 
 ## Upstream sources
 
