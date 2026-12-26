@@ -394,7 +394,7 @@ def start(args, folder, report, temp, viewer=run_viewer):
                         if f"(pid {pid}) exited with status 0 " not in emitted:
                             raise RuntimeError("Transient app did not exit successfully")
                         report["exit_status"] = 0
-                if args.view:
+                if args.view or report.get("open_viewer"):
                     viewer(mon, folder, temp)
                     report["viewer_closed"] = True
             finally:
@@ -429,7 +429,7 @@ def main():
     parser.add_argument("--tap-delay", type=float, default=2, help="Seconds to wait after each tap")
     parser.add_argument("--resume", action="store_true", help="Go Home, resume the same PID and capture its screen")
     parser.add_argument("--console", action="store_true",
-                        help="Observe the foreground guest app and send individual taps from stdin")
+                        help="Capture frames, send taps or drags, or switch to the live viewer from stdin")
     parser.add_argument("--view", action="store_true",
                         help="After the checks, show guest pixels and forward clicks and drags until closed")
     parser.add_argument("--transient", action="store_true", help="Allow a test program to return to Home after printing the marker")
