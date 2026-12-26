@@ -51,6 +51,8 @@ The offline probe tests an ES module, custom element, shadow DOM, asynchronous p
 
 Each invocation records logs, timed captures and a final PNG under `results/`. Inspect the dashboard and test an actual demo control before calling the demo interactive. A launch marker, a logo, preloaded JavaScript or an HTTP 200 alone is insufficient. The optional viewer displays the guest framebuffer and forwards pointer events after the observation period. Close its window to discard the guest. To change the observation period, set `PROBE_SECONDS` or `DEMO_SECONDS` above ten seconds.
 
+For terminal-driven checks, `bash run-lab.sh demo --console` keeps one guest running. Enter `frame` to capture its current pixels, `tap X Y` to send a touch in 720 × 1600 guest coordinates or `quit` to close it. The test console accepts taps only on the original foreground app, stops after 15 minutes idle and opens no network port. Each sample records the guest process paths, slot counts, frame digest and input. The same process records also appear in timed snapshots. Use `python3 -B emu/check_view.py` for a headless viewer and input check against the built-in browser.
+
 ## Upstream sources
 
 * [Violet Ladybird port](https://github.com/nskpaun/violet-ladybird/tree/87027179b20eb77ca7313b6fac64d8f5db18805b)

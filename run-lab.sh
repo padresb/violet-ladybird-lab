@@ -5,8 +5,8 @@ cd "$(dirname "$0")"
 umask 077
 mode="${1:-demo}"
 if [[ $# -gt 0 ]]; then shift; fi
-if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --view ) ]]; then
-    echo "Usage: bash run-lab.sh [probe|demo|delivery] [--view]" >&2
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --view && "$1" != --console ) ]]; then
+    echo "Usage: bash run-lab.sh [probe|demo|delivery] [--view|--console]" >&2
     exit 2
 fi
 case "$mode" in

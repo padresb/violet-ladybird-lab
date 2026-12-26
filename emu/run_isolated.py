@@ -124,6 +124,11 @@ class Monitor:
             time.sleep(.001)
         raise RuntimeError("Unstable guest telemetry")
 
+    def processes(self):
+        # Read-only DEV queries supported by the ARM64 guest command ring.
+        return {"running_paths": self.request(19, "running").decode().split(),
+                "slots": self.request(19, "memory").decode().strip()}
+
     def request(self, op, text, arg0=0, bulk=b''):
         # Single synchronous producer and at most one pending request.
         data = text if isinstance(text, bytes) else text.encode()
@@ -220,6 +225,7 @@ def observe(mon, folder, name, report, seconds, marker=None, fixture=False, chec
             path = folder / f"checkpoint-{len(saved)+1:03d}.png"
             entry = {"seconds": round(elapsed, 3), "telemetry": state, "file": path.name,
                      "png_sha256": dump_frame(mon.mem, path)}
+            entry.update(mon.processes())
             saved.append(entry)
             with (folder / "checkpoints.jsonl").open("a") as events:
                 events.write(json.dumps(entry) + "\n")
@@ -348,6 +354,7 @@ def start(args, folder, report, temp, viewer=run_viewer):
                             checkpoint=args.checkpoint)
                     report["last"] = mon.telemetry()
                     report["screen_png_sha256"] = dump_frame(memory, folder / "screen.png")
+                    report.update(mon.processes())
                     if args.tap:
                         report["taps"] = []
                         for i, (x, y) in enumerate(args.tap, 1):
@@ -375,6 +382,9 @@ def start(args, folder, report, temp, viewer=run_viewer):
                         report["last"] = mon.telemetry()
                         if report["last"]["mode"] != "app" or report["last"]["pid"] != pid:
                             raise RuntimeError("Resumed app lost focus")
+                    if getattr(args, "console", False):
+                        from console_guest import interact
+                        interact(mon, folder, report, dump_frame)
                     emitted = (folder / "runtime.log").read_bytes()[log_start:].decode(errors="replace")
                     if args.expect:
                         report["expected_marker"] = args.expect
@@ -418,6 +428,8 @@ def main():
                         help="Tap on the guest display after screenshot, repeat as needed")
     parser.add_argument("--tap-delay", type=float, default=2, help="Seconds to wait after each tap")
     parser.add_argument("--resume", action="store_true", help="Go Home, resume the same PID and capture its screen")
+    parser.add_argument("--console", action="store_true",
+                        help="Observe the foreground guest app and send individual taps from stdin")
     parser.add_argument("--view", action="store_true",
                         help="After the checks, show guest pixels and forward clicks and drags until closed")
     parser.add_argument("--transient", action="store_true", help="Allow a test program to return to Home after printing the marker")
@@ -430,6 +442,8 @@ def main():
         parser.error("--transient requires --expect")
     if args.expect and not (args.bundle or args.launch):
         parser.error("--expect requires an application")
+    if args.console and (args.view or args.transient or not (args.bundle or args.launch)):
+        parser.error("--console requires an interactive app without --view or --transient")
     if args.resume and (args.transient or not (args.bundle or args.launch)):
         parser.error("--resume requires an interactive application")
     if not all(math.isfinite(n) and n > 0 for n in [args.seconds, args.tap_delay]):
